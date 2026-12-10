@@ -1,43 +1,54 @@
 # vicki-mod-opt
 
-针对 [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory/vicki-mod) 的优化项目，
-优化思路对照 [larpcity/larp](https://github.com/larpcity/larp/releases) 最新稳定版 **v1.3.0** 的工程实践。
+Optimization project for [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory/vicki-mod),
+following the engineering practices of [larpcity/larp](https://github.com/larpcity/larp/releases)
+latest stable **v1.3.0**.
 
-## 当前版本：0.9.0（基于上游 Alpha 5.0 + 三项移植优化）
+## Current version: 0.9.0 (upstream Alpha 5.0 + three ported optimizations)
 
-发行文件：`VickyMod-0.9.0-windows.zip`（for-Darner/vicki-mod.dll、for-CNF/winmm.dll、README.txt）
+Release file: `VickyMod-0.9.0-windows.zip` (for-Darner/vicki-mod.dll, for-CNF/winmm.dll, README.txt, README-zh.txt)
 
-### 基础：上游 Alpha 5.0（2026-12-10）
+### Based on: upstream Alpha 5.0 (2026-12-10)
 
-上游 5.0 是方案级重构：基于角色（lead）管理换装、roster 全角色列表、Swap places、
-游戏 wardrobe 守卫根治透明 bug、watch.rs 服装注册表观测、素皮改由游戏 composer 合成
-（废除 datapatch 内存补丁方案与 lipstick 规则）。
+Upstream 5.0 is a scheme-level rework: per-lead outfit management, a roster of all
+characters, Swap places, wardrobe guards fixing the invisible-Vicki bug, watch.rs
+outfit-registry observation, and the base skin composed by the game's own composer
+(the datapatch memory-patch scheme and the lipstick rule are gone upstream).
 
-### 移植到我们 0.9.0 的三项优化
+### The three optimizations ported into our 0.9.0
 
-| 项 | 内容 |
+| Item | What it does |
 |---|---|
-| **Pre-load** | `take()` 换角色时一次性预加载该角色全部 look 的文件；`put_on()` 切 outfit 时用预加载指针，跳过 `load_look()` 磁盘读——切换从数百 ms 降到几 ms。 |
-| **F5 fix** | UI 线程检测到 F5 时设 300ms 抑制窗口，游戏在那期间读不到 F5——修复"按 F5 概率切第一人称"的竞态（该冲突源于 WorldSmith 修改器绑定了 F5 摄像机切换键）。 |
-| **A3 日志** | 常驻句柄 + 批量写；文件头带机器信息（host/pid/CPU/RAM）；2 MiB 滚动为 vicki-mod.log.1。 |
+| **Pre-load** | `take()` loads every look of a character once, when she is taken; `put_on()` switches outfits via the pre-loaded pointer, skipping the `load_look()` disk read — switching drops from hundreds of ms to a few ms. |
+| **F5 fix** | The UI thread sets a 300 ms suppression window when it detects F5, so the game cannot read F5 in that period — fixes the first-person switch on F5 (a conflict with the WorldSmith trainer, which binds F5 to a camera toggle). |
+| **A3 log** | One kept-open file handle with batched writes, a header carrying the machine's facts (host/pid/CPUs/RAM), and a roll-over at 2 MiB (vicki-mod.log.1). |
 
-未移植：A1 datapatch 加速（上游已弃用内存补丁方案）、看门狗（上游用 wardrobe 守卫根治）。
+Not ported: A1 datapatch acceleration (upstream abandoned the memory-patch scheme),
+the watchdog (upstream fixed the invisible bug with wardrobe guards).
 
-### 构建
+### Build
 
 ```sh
-scripts/build.sh    # 需要 cargo-zigbuild + zig（zig 充当交叉链接器，windows-gnu target）
+scripts/build.sh    # needs cargo-zigbuild + zig (zig acts as the cross linker, windows-gnu target)
 ```
 
-源码在 `source/`（上游 Alpha 5.0 + 上述修改）。
+Source in `source/` (upstream Alpha 5.0 + the changes above).
 
-## 许可
+## Usage
 
-GPL-3.0-or-later（见 LICENSE，与上游一致）。本构建基于上游
-[Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory/vicki-mod) Alpha 5.0，
-其含来自 Darner 的移植代码（hook 机制、callhook，作者 TrustNo1 及 Darner 贡献者）。
-我们的修改（Pre-load / F5 fix / A3 日志）同样以 GPL-3.0-or-later 发布。
+See [dist/README.txt](dist/README.txt) (English) and
+[dist/README-zh.txt](dist/README-zh.txt) (中文使用说明) — install, the F5 menu,
+and removing the mod.
 
-## 文档
+## Documentation
 
-- [docs/optimization-directions.md](docs/optimization-directions.md) —— 优化方向清单（性能 / 稳定性 / 兼容性 / 功能 / 工程五大类，含优先级总表）
+- [docs/optimization-directions-0.9.md](docs/optimization-directions-0.9.md) — optimization directions from 0.9.0 (performance / stability / compatibility / features / engineering, with a priority table)
+- [docs/optimization-directions.md](docs/optimization-directions.md) — historical: directions from the Alpha 4.0 era (mostly done in 0.5.0)
+
+## Licence
+
+GPL-3.0-or-later (see LICENSE, as upstream requires). This build is based on
+upstream [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory/vicki-mod) Alpha 5.0,
+which contains code ported from Darner (the hook mechanism, callhook, by TrustNo1 and
+Darner's contributors). Our changes (Pre-load / F5 fix / A3 log) are released under
+GPL-3.0-or-later as well.

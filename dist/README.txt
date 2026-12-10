@@ -14,10 +14,10 @@ Based on the upstream Alpha 5.0, with three optimizations on top:
       disk read: instant, no stutter.
 
   F5 fix (stability)
-      Alpha 5.0 had a race: the game could see the F5 press that opens the menu
-      before the menu's thread noticed it, and switch to first person (the game
-      binds F5 to a camera toggle). This build hides F5 from the game for 300 ms
-      after the menu's thread detects it.
+      F5 is hidden from the game for 300 ms after the menu's thread detects it. The
+      first-person switch on F5 is a conflict with the WorldSmith trainer (it binds
+      F5 to a camera toggle); this build keeps the key from leaking through before
+      the menu opens.
 
   Log (A3)
       One kept-open log file with batched writes, a header carrying the machine's

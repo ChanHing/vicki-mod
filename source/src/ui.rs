@@ -871,8 +871,8 @@ pub fn run() {
             dirty = true;
         }
         if toggle {
-            // Hide F5 from the game for 300 ms so it does not see the key press that
-            // opens (or closes) the menu — the game may bind F5 to a camera toggle.
+            // Hide F5 from the game for 300 ms so the WorldSmith trainer's camera
+            // toggle does not see the key press that opens (or closes) the menu.
             crate::iat::suppress_f5();
             let open = !OPEN.load(Relaxed);
             OPEN.store(open, Relaxed);

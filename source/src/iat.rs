@@ -17,8 +17,8 @@ static REAL_RAW: AtomicUsize = AtomicUsize::new(0);
 
 /// When the UI thread detects F5 being pressed, it sets this to `now + 300 ms` so that
 /// the game's own `GetAsyncKeyState` calls in the next few frames also read F5 as up —
-/// the game may bind F5 to a camera toggle, and without this window the key press
-/// that opens the menu leaks through before `is_open()` becomes true.
+/// the WorldSmith trainer binds F5 to a camera toggle, and without this window the key
+/// press that opens the menu leaks through before `is_open()` becomes true.
 static SUPPRESS_F5_UNTIL: AtomicU64 = AtomicU64::new(0);
 
 /// Called by the UI thread when F5 is pressed: hide F5 from the game for 300 ms.
@@ -33,9 +33,9 @@ fn menu_key(vk: i32) -> bool {
 }
 
 unsafe extern "system" fn async_key_state(vk: i32) -> i16 {
-    // F5 is suppressed for 300 ms after the UI thread detects it — the game may bind
-    // F5 to a camera toggle, and the key press that opens the menu must not leak
-    // through before `is_open()` becomes true.
+    // F5 is suppressed for 300 ms after the UI thread detects it — the WorldSmith
+    // trainer binds F5 to a camera toggle, and the key press that opens the menu
+    // must not leak through before `is_open()` becomes true.
     if vk == 0x74 && unsafe { GetTickCount64() } < SUPPRESS_F5_UNTIL.load(Relaxed) {
         return 0;
     }

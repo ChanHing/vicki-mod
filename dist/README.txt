@@ -1,4 +1,4 @@
-Vicki Mod 0.9.9 (alpha 5.1 + optimizations)
+Vicki Mod 0.9.10 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -65,9 +65,15 @@ Based on the upstream Alpha 5.1, with optimizations on top:
       only touches the skin/decoration overlays. Use skin_model (from the
       diagnose log) to keep a route off other characters. See
       docs/skin-routes.md. Off = as before.
-      NOTE: as of 0.9.9, none of the tattoo-removal routes (mandy/filter)
+      NOTE: as of 0.9.10, none of the tattoo-removal routes (mandy/filter)
       work yet — the diagnose data is still being collected. The hooks are
       in place but the tattoo keys have not been identified.
+      0.9.10 adds two clues to the diagnose log:
+        skin: apply_decor call N: ped=0x.. local=0x.. same=yes/no  (first 8)
+        skin: decals [unwatched/Vicki/other] after model=0x.. tags[..]
+      If the decoration hook never ran (no apply_decor call lines), decals are
+      tagged [unwatched] and filter stops caring whose they are: fill
+      tattoo_keys in the ini, switch to filter, and the effect is visible.
 
   Running with Kerosene, and the settings file (NEW in 0.9.9)
       The outfit hooks this build used to place are switched OFF. Kerosene's

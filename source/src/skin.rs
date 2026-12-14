@@ -113,6 +113,14 @@ pub fn set_only_model(model: u64) {
     ONLY_MODEL.store(model, Relaxed);
 }
 
+/// Whether the bytes at the skin composer's entry are as this game build has them. The wardrobe
+/// hooks are off since 0.9.9 (Kerosene), so this is what `wears::install` waits for now; the
+/// decal and decoration hooks are tried in `install` and only logged when they do not match.
+pub fn code_ready(base: usize) -> bool {
+    let mut b = vec![0u8; COMPOSE_SKIN_PROLOGUE.len()];
+    crate::mem::bytes(base + COMPOSE_SKIN, &mut b) && b == COMPOSE_SKIN_PROLOGUE
+}
+
 /// Install all three hooks (compose_skin + collect_decals + apply_decor). Returns patches for the caller's write_live batch.
 pub fn install(base: usize, patches: &mut Vec<Patch>) {
     BASE.store(base, Relaxed);
@@ -269,6 +277,13 @@ fn keep(set: *const LayerValues, values: *const LayerValues, banned: &[u32], lay
 unsafe extern "C" fn compose_entered(regs: *mut Regs) {
     let r = &mut *regs;
     let mode = MODE.load(Relaxed);
+    let stack = &r.ret as *const u64;
+    let model = *stack.add(6);
+    // The decal collector gets no model, so remember the last composer's: decorations are
+    // applied right after a skin is composed, so this lets a decal line be read next to the
+    // character it belongs to when the decoration hook cannot say whose ped it is. Recorded
+    // even with the mode off: the compose hook is placed either way and it costs one store.
+    LAST_COMPOSE.store(model, Relaxed);
     if mode == 0 {
         return;
     }
@@ -277,8 +292,6 @@ unsafe extern "C" fn compose_entered(regs: *mut Regs) {
     let strengths = r.rdx as *const LayerValues;
     let native = r.r8 as *const LayerValues;
     let opacity = r.r9 as *const LayerValues;
-    let stack = &r.ret as *const u64;
-    let model = *stack.add(6);
     // Diagnose records every model (that is how the target hash is found). Routes only touch the
     // target when one is set, so they cannot repaint other characters.
     let only = ONLY_MODEL.load(Relaxed);
@@ -391,6 +404,15 @@ thread_local! {
     static DECORATING_VICKI: std::cell::Cell<bool> = std::cell::Cell::new(false);
 }
 
+/// How many times the decoration hook has run at all. Zero means it was never placed (or never
+/// called), and then the "whose decals are these" question cannot be answered — see
+/// `decals_entered`, which falls back to touching every ped rather than silently doing nothing.
+static DECOR_SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The model hash of the last skin the composer built. Decoration calls carry no model, so the
+/// diagnose log prints this next to their keys to say which character they came after.
+static LAST_COMPOSE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct DecalsB {
     keys_l: [u32; 256],
     tags_desc: DecalTags,
@@ -425,6 +447,7 @@ unsafe extern "C" fn decals_entered(regs: *mut Regs) {
         return;
     }
     let src = unsafe { std::slice::from_raw_parts(t.keys, n) };
+    let watching = DECOR_SEEN.load(Relaxed) > 0;
     let is_vicki = DECORATING_VICKI.with(|c| c.get());
 
     if mode == 1 {
@@ -454,17 +477,29 @@ unsafe extern "C" fn decals_entered(regs: *mut Regs) {
         let hex = |xs: &[u32]| -> String {
             xs.iter().take(24).map(|k| format!("{k:08x}")).collect::<Vec<_>>().join(",")
         };
-        let who = if is_vicki { "Vicki" } else { "other" };
+        // "unwatched": the decoration hook never ran, so nothing can say whose these are.
+        let who = if !watching {
+            "unwatched"
+        } else if is_vicki {
+            "Vicki"
+        } else {
+            "other"
+        };
         crate::log(&format!(
-            "skin: decals [{who}] tags[{}]={}",
-            src.len(), hex(src)
+            "skin: decals [{who}] after model={:#x} tags[{}]={}",
+            LAST_COMPOSE.load(Relaxed),
+            src.len(),
+            hex(src)
         ));
         return;
     }
 
     if mode == 3 {
-        // Filter: only drop tattoo keys from Vicki's decals (not NPCs').
-        if !is_vicki {
+        // Filter: only drop tattoo keys from Vicki's decals (not NPCs'). If the decoration hook
+        // has never run we cannot tell whose decals these are; the keys are specific enough that
+        // an NPC almost never shares one, so the route still works on every ped rather than
+        // silently doing nothing (reported 2026-12-15: "all tattoo routes do nothing").
+        if watching && !is_vicki {
             return;
         }
         let banned = TATTOO.lock().map(|t| t.clone()).unwrap_or_default();
@@ -510,12 +545,21 @@ unsafe extern "C" fn decals_entered(regs: *mut Regs) {
 unsafe extern "C" fn apply_decor_entered(regs: *mut Regs) {
     let r = &mut *regs;
     let ped = r.rcx as usize;
+    let local = crate::mem::u64(BASE.load(Relaxed) + 0x0AB5_6E38).unwrap_or(0) as usize;
+    // The first calls tell whether the first argument really is the ped and whether the
+    // local-player pointer we hold is the same object. Seen 2026-12-15: every decal logged
+    // [other], so this comparison never matched — either the hook is not placed or `rcx` is
+    // not the ped on this build.
+    let n = DECOR_SEEN.fetch_add(1, Relaxed);
+    if n < 8 {
+        crate::log(&format!(
+            "skin: apply_decor call {n}: ped={ped:#x} local={local:#x} same={}",
+            ped >= 0x1_0000 && ped == local
+        ));
+    }
     if ped < 0x1_0000 {
         DECORATING_VICKI.with(|c| c.set(false));
         return;
     }
-    // Compare against the local player's ped (game+0xab56e38).
-    let local = crate::mem::u64(BASE.load(Relaxed) + 0x0AB5_6E38).unwrap_or(0) as usize;
-    let is_vicki = ped == local && local >= 0x1_0000;
-    DECORATING_VICKI.with(|c| c.set(is_vicki));
+    DECORATING_VICKI.with(|c| c.set(ped == local && local >= 0x1_0000));
 }

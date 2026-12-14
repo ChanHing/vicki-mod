@@ -3230,17 +3230,10 @@ pub fn install(base: usize) -> Result<(), String> {
 /// Whether the bytes at every hook's place are as this game build has them (the runtime may
 /// still be setting the code up right after the image appears).
 pub fn code_ready(base: usize) -> bool {
-    let check = |rva: usize, bytes: &[u8]| {
-        let mut b = vec![0u8; bytes.len()];
-        mem::bytes(base + rva, &mut b) && b == bytes
-    };
-    let call = |site: usize, target: usize| {
-        let mut b = [0u8; 5];
-        mem::bytes(base + site, &mut b) && hook::is_call_to(&b, base + site, base + target)
-    };
-    check(APPLY_OUTFIT, &APPLY_OUTFIT_PROLOGUE)
-        && check(BUILD_PED, &BUILD_PED_PROLOGUE)
-        && check(CREATE_PLAYER, &CREATE_PLAYER_PROLOGUE)
-        && call(WRAPPER_DRESS_SITE, APPLY_OUTFIT)
-        && call(EVERY_FRAME_SITE, EVERY_FRAME_TARGET)
+    // Only the hooks this build actually places are waited for. The dress/build/session hooks
+    // are off since 0.9.9, and checking them here would also mean that a co-installed mod that
+    // owns those bytes (Kerosene's MetaPed dress) could keep `install` from ever running — and
+    // with it the skin hooks, which are independent and still wanted. Readiness of the skin
+    // hooks is checked in `skin::code_ready` instead.
+    crate::skin::code_ready(base)
 }

@@ -1,4 +1,4 @@
-Vicki Mod 0.9.9 使用说明（中文）
+Vicki Mod 0.9.10 使用说明（中文）
 ================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，
@@ -51,9 +51,15 @@ Lucia 的动作、语音、手机、剧情和过场动画保持不变。Jason �
       两条路线都只动皮肤/装饰叠加层——脸、身体、发型和剧情服装都不变。
       用皮肤诊断日志里的 model 值填 skin_model，可让路线只作用于她。
       详见 docs/skin-routes.md。选 off 即恢复原样。
-      注意：截至 0.9.9，去纹身的路线（mandy/filter）都还不生效——
+      注意：截至 0.9.10，去纹身的路线（mandy/filter）仍不生效——
       诊断日志显示纹身不在皮肤合成层里（Vicki 的 sets 是 0 层），
-      三个 hook 已就位、decal 编号也抓到了，但哪个编号是纹身还没确认。
+      三个 hook 已就位、decal 编号也抓到了，但哪个编号属于她还没确认。
+      0.9.10 起诊断日志多两类线索：
+        skin: apply_decor call N: ped=0x.. local=0x.. same=yes/no   （前 8 次装饰调用）
+        skin: decals [unwatched/Vicki/other] after model=0x.. tags[..]
+      若装饰 hook 一次都没跑（日志里没有 apply_decor call），decal 会标 [unwatched]，
+      此时 filter 不再区分角色、对所有 decal 生效：只要 ini 的 tattoo_keys 填了编号，
+      切到 filter 就能直接看到效果。
 
   与 Kerosene 一起用，和设置文件（0.9.9 新增）
       本版本**关掉了换装 hook**。Kerosene 的 MetaPed 和我们的 hook 挂在同一个

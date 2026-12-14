@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU16, AtomicUsize, Ordering::Relaxed};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Wardrobe {
@@ -205,6 +205,63 @@ static SWAPPED: [AtomicBool; LEADS] = [AtomicBool::new(false), AtomicBool::new(f
 /// just changed.
 static FILE: Mutex<()> = Mutex::new(());
 
+/// The key that opens and closes the menu: F1 to F12, a letter, a digit, a numpad key, or a
+/// Windows virtual-key code (`menu_key = F8`, `menu_key = 0x77`). F5 unless the file says
+/// otherwise. Taken from the upstream 2.2: F5 is also the WorldSmith trainer's camera toggle, and
+/// the 0.9.x builds could only hide that key from the game for 300 ms once the menu read it. A
+/// menu key of one's own removes the conflict instead of papering over it.
+static MENU_KEY: AtomicU16 = AtomicU16::new(0x74);
+
+pub fn menu_key() -> u16 {
+    MENU_KEY.load(Relaxed)
+}
+
+/// Named keys besides F1-F12, A-Z, 0-9 and Numpad0-9.
+const KEY_NAMES: [(u16, &str); 13] = [
+    (0x2D, "Insert"), (0x2E, "Delete"), (0x24, "Home"), (0x23, "End"), (0x21, "PageUp"), (0x22, "PageDown"),
+    (0x13, "Pause"), (0x91, "ScrollLock"), (0x09, "Tab"), (0x08, "Backspace"), (0xC0, "Tilde"), (0x6A, "NumpadMultiply"), (0x6D, "NumpadMinus"),
+];
+
+/// A key's name for the menu and the file: "F8", "Insert", "M", "Numpad5", or the code as "0x77".
+pub fn key_name(k: u16) -> String {
+    match k {
+        0x70..=0x7B => format!("F{}", k - 0x6F),
+        0x41..=0x5A | 0x30..=0x39 => (k as u8 as char).to_string(),
+        0x60..=0x69 => format!("Numpad{}", k - 0x60),
+        _ => KEY_NAMES.iter().find(|n| n.0 == k).map_or_else(|| format!("{k:#04x}"), |n| n.1.to_string()),
+    }
+}
+
+pub fn menu_key_name() -> String {
+    key_name(menu_key())
+}
+
+/// Whether a key may open the menu: not the keys the menu itself uses (arrows, Enter, Escape),
+/// not mouse buttons, Shift, Ctrl, Alt or the Windows keys.
+pub fn key_allowed(k: u16) -> bool {
+    (0x08..=0xFE).contains(&k) && !matches!(k, 0x0D | 0x1B | 0x25..=0x28 | 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C)
+}
+
+fn parse_menu_key(v: &str) -> Option<u16> {
+    let v = v.trim();
+    let k = if let Some(hex) = v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
+        u16::from_str_radix(hex, 16).ok()?
+    } else {
+        (0x08..=0xFEu16).find(|k| key_name(*k).eq_ignore_ascii_case(v))?
+    };
+    key_allowed(k).then_some(k)
+}
+
+/// Sets the menu key (from the menu's "Menu key" row) and writes the file.
+pub fn set_menu_key(k: u16) {
+    if !key_allowed(k) {
+        return;
+    }
+    let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    MENU_KEY.store(k, Relaxed);
+    save();
+}
+
 /// VICKI EDITION (personal, 2026-12-09): Lucia is always Vicki, Jason always himself.
 pub fn character_index(lead: usize) -> usize {
     if lead == 0 {
@@ -391,9 +448,15 @@ pub fn skin_model_text() -> String {
 }
 
 const HEAD: &str = "\
-; The Vicki Mod. Read again while the game runs.
+; The Vicki Mod. Read again while the game runs: a saved change takes effect in about a second,
+; no restart. Save from one place at a time — the F5 menu writes this file too, so a change left
+; unsaved in an editor is overwritten by the menu.
 ; F5 in the game opens the menu, where all of these are set; its changes are written here.
 ; mod: on, or off (both leads as the game has them).
+; menu_key: F5 (default), or the key that opens and closes this menu: F1-F12, a letter, a digit,
+;   Numpad0-9, Insert, Delete, Home, End, PageUp, PageDown, Tab or a virtual-key code (0x77).
+;   Set from F5's Menu key row. A key of one's own is the clean fix for F5 also being the
+;   WorldSmith trainer's camera toggle; F5 keeps that key hidden from the game for 300 ms.
 ; lucia: lucia (herself), or a character's id as the F5 picker lists them (vicki, mandy, baelux, roxy, raul, mia, kat, ...).   lucia_look: that character's outfit, from 0.
 ; wardrobe (and jason_wardrobe): off (always the look above), auto (default: the game's wardrobe, barber and shops dress her, and story costumes are merged onto Vicki's own face and body), or full (every game outfit goes on as-is, including story costumes that bring back the original Lucia).
 ;   Old files that say on are still read: as auto for Lucia, as full for Jason; the menu now shows all three states.
@@ -419,8 +482,9 @@ pub fn file() -> Option<PathBuf> {
 fn text_now() -> String {
     let head: String = HEAD.lines().map(|l| format!("{l}\r\n")).collect();
     format!(
-        "{head}mod = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nstory_garments_files = {}\r\nslim = {}\r\nthigh = {}\r\nskin = {}\r\ntattoo_keys = {}\r\nskin_model = {}\r\nini_version = {}\r\n",
+        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nstory_garments_files = {}\r\nslim = {}\r\nthigh = {}\r\nskin = {}\r\ntattoo_keys = {}\r\nskin_model = {}\r\nini_version = {}\r\n",
         if restore() { "off" } else { "on" },
+        menu_key_name(),
         character(0).id,
         look(0),
         wardrobe_ini(wardrobe(0)),
@@ -450,7 +514,7 @@ fn text_now() -> String {
 
 fn summary() -> String {
     format!(
-        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, story garments' files {}, slim {}%, thigh {}%, skin {}",
+        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, story garments' files {}, slim {}%, thigh {}%, skin {}, menu key {}",
         if restore() { "OFF" } else { "ON" },
         character(0).name,
         look(0),
@@ -463,7 +527,8 @@ fn summary() -> String {
         if story_garments_files() { "ON" } else { "OFF" },
         slim(),
         thigh(),
-        skin_mode_word(skin_mode())
+        skin_mode_word(skin_mode()),
+        menu_key_name()
     )
 }
 
@@ -476,6 +541,14 @@ pub fn reload() -> Option<String> {
         let _ = std::fs::write(&path, text_now());
     }
     let text = std::fs::read_to_string(&path).ok()?;
+    // An editor that truncates the file before it writes it (Notepad and many others) can be
+    // caught between the two. An empty read must not be taken as "a file without ini_version":
+    // that would put the sliders back to their defaults and write that over the user's text.
+    if !text.lines().any(|l| l.contains('=')) {
+        return None;
+    }
+    // A file saved with a BOM would otherwise have its first key read as "\u{feff}mod".
+    let text = text.trim_start_matches('\u{feff}');
     let before = summary();
     for line in text.lines() {
         let line = line.split(';').next().unwrap_or("").trim();
@@ -516,6 +589,11 @@ pub fn reload() -> Option<String> {
                     let p = p.clamp(0, 20);
                     THIGH.store(p, Relaxed);
                     crate::body::set_thigh(p);
+                }
+            }
+            "menu_key" => {
+                if let Some(k) = parse_menu_key(&v) {
+                    MENU_KEY.store(k, Relaxed);
                 }
             }
             "skin" => {

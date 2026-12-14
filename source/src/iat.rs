@@ -27,16 +27,21 @@ pub fn suppress_f5() {
 }
 
 /// The keys the menu uses; hidden from the game while it is open. While its picker is open a
-/// name is typed into its search, so every key is the menu's then (or typing "w" would walk).
+/// name is typed into its search, so every key is the menu's then (or typing "w" would walk);
+/// the same while it waits for a new menu key.
 fn menu_key(vk: i32) -> bool {
-    crate::ui::picking() || matches!(vk, 0x25..=0x28 | 0x0D | 0x74) // arrows, Enter, F5
+    crate::ui::picking()
+        || crate::ui::capturing()
+        || matches!(vk, 0x25..=0x28 | 0x0D)
+        || vk == i32::from(crate::settings::menu_key())
 }
 
 unsafe extern "system" fn async_key_state(vk: i32) -> i16 {
     // F5 is suppressed for 300 ms after the UI thread detects it — the WorldSmith
     // trainer binds F5 to a camera toggle, and the key press that opens the menu
-    // must not leak through before `is_open()` becomes true.
-    if vk == 0x74 && unsafe { GetTickCount64() } < SUPPRESS_F5_UNTIL.load(Relaxed) {
+    // must not leak through before `is_open()` becomes true. Only while F5 is the
+    // menu key: with a key of one's own (0.9.12) there is nothing to suppress.
+    if vk == 0x74 && crate::settings::menu_key() == 0x74 && unsafe { GetTickCount64() } < SUPPRESS_F5_UNTIL.load(Relaxed) {
         return 0;
     }
     if crate::ui::is_open() && menu_key(vk) {

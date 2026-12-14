@@ -1,4 +1,4 @@
-Vicki Mod 0.9.10 (alpha 5.1 + optimizations)
+Vicki Mod 0.9.12 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -86,6 +86,35 @@ Based on the upstream Alpha 5.1, with optimizations on top:
       defaults (slim 13%, thigh 17%) and rewritten. You no longer have to delete
       the ini to make Body shape take effect.
 
+  Changing vicki-mod.ini while the game runs (NEW in 0.9.11)
+      The file is read again every half second, so a saved change takes effect
+      within about a second — no restart, no re-install. When the values really
+      changed the log writes one "settings: ..." line; that is how you know it
+      was picked up. Body shape, Thigh, Skin, the wardrobe / story-garment
+      switches and mod on/off are live. The exceptions are "lucia = <id>" and
+      "lucia_body = theirs": those build a new ped, so they show after a scene
+      change or a reload.
+      Two hardenings came with this: a file caught half-written (editors that
+      empty the file before writing it) is skipped for that tick instead of
+      being taken as an old ini and resetting the sliders over your text, and a
+      file saved with a BOM no longer loses its first line (mod = ...).
+      Change it in one place at a time: the F5 menu rewrites this whole file on
+      any change, so an unsaved edit sitting in Notepad is overwritten the
+      moment the menu touches anything.
+
+  Menu key: F5, or a key of your own (NEW in 0.9.12, from protagonist-swap 2.2)
+      A new "Menu key" row at the bottom of the menu. Press Enter (or A), then
+      the key you want; Escape (or B) keeps the old one. The file takes it too:
+      menu_key = F8, or a letter, a digit, Numpad0-9, Insert, Delete, Home, End,
+      PageUp, PageDown, Tab, or a virtual-key code like 0x77. F5 stays the
+      default.
+      Why: F5 is also the WorldSmith trainer's camera toggle. The 0.9.x builds
+      only hid F5 from the game for 300 ms when the menu read it — a workaround.
+      A key of your own removes the conflict (the 300 ms hide now applies only
+      while F5 is the menu key). If the key you pick is one the character list
+      also uses to type, it types there while the list is open and does not
+      close the menu.
+
   Wardrobe: three states, AUTO by default (NEW in 0.9.4)
       The F5 wardrobe now shows three clear states instead of two:
         Off    Vicki stays in the look picked in F5; game outfits are replaced.
@@ -112,6 +141,10 @@ Darner (official darner.exe):
 
 Both files are the same mod; for CNF it has to be named winmm.dll.
 
+VODKA (vodka.exe): the same as Darner — copy for-Darner\vicki-mod.dll into
+VODKA's mods folder (next to vodka.exe; make the folder if there is none), then
+start VODKA as usual.
+
 Updating from alpha 4.x: replace the old file. Your old vicky-swap.ini is not
 read any more; the settings file is vicki-mod.ini.
 
@@ -126,11 +159,12 @@ HOW TO USE
    - Outfit (F5): one of Vicki's own outfits. Wardrobe then switches itself off.
 4. To keep an outfit, save it at the in-game wardrobe, then save the game.
 
-THE F5 MENU
------------
+THE MENU (F5 BY DEFAULT)
+------------------------
 
 F5 opens it (Xbox controller: RB + D-pad Right). Up/Down choose a row,
-Left/Right change it, F5 closes it.
+Left/Right change it, F5 closes it. To use a key of your own, the "Menu key"
+row at the bottom.
 
   Outfit      Vicki's own outfits (switching is instant with this build).
   Wardrobe    Off / Auto / On (arrow keys cycle). Auto (default): the wardrobe
@@ -150,6 +184,8 @@ Left/Right change it, F5 closes it.
               still being collected. See docs/skin-routes.md.
   Swap places On: the real Vicki is shown as Lucia in story scenes.
   Mod         On, or Off (Lucia as the game has her).
+  Menu key    F5, or the key that opens this menu. Enter, then press the key
+              you want (Escape keeps F5); also menu_key in vicki-mod.ini.
 
 Your choices are kept in vicki-mod.ini next to the mod file.
 

@@ -4,12 +4,17 @@ Optimization project for [Sweet-Victory/vicki-mod](https://github.com/Sweet-Vict
 following the engineering practices of [larpcity/larp](https://github.com/larpcity/larp/releases)
 latest stable **v1.3.0**.
 
-## Current version: 0.9.10 (upstream Alpha 5.1 + preload + F5 fix + A3 log + story outfits + 3-state wardrobe + body shape + thigh slider + skin routes; wardrobe hooks off for Kerosene)
+## Current version: 0.9.12 (upstream Alpha 5.1 + preload + configurable menu key + A3 log + story outfits + 3-state wardrobe + body shape + thigh slider + skin routes; wardrobe hooks off for Kerosene; ini hot reload)
 
-Release file: `VickyMod-0.9.10-windows.zip` (for-Darner/vicki-mod.dll, for-CNF/winmm.dll, README.txt, README-zh.txt)
+Release file: `VickyMod-0.9.12-windows.zip` (for-Darner/vicki-mod.dll, for-CNF/winmm.dll, README.txt, README-zh.txt)
 
-Upstream check (2026-12-15): the newest upstream release is still **Alpha 5.1**
-(2026-12-13, commit `6ca8e71`) — nothing newer to merge.
+Upstream check (2026-12-15): [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory/vicki-mod)
+still ends at **Alpha 5.1** (2026-12-13, commit `6ca8e71`), but the same author's successor
+project [Sweet-Victory/protagonist-swap-mod](https://github.com/Sweet-Victory/protagonist-swap-mod)
+is at **alpha 2.2** (2026-12-11). Worked through it: what is worth taking for a Vicki-only build
+is the **configurable menu key** (in 0.9.12); the rest (312-character roster, skeleton swap,
+moves for either lead, VODKA installer) is either already here in another form or belongs to a
+many-character mod. See "What is in our build".
 
 ### Based on: upstream Alpha 5.1 (2026-12-12)
 
@@ -34,6 +39,8 @@ outright. The datapatch memory-patch scheme and the lipstick rule are gone upstr
 | **Skin — two tattoo-removal routes** (0.9.6, experimental, **not working yet**) | An F5 **Skin** setting cycles `off → diagnose → mandy → filter`. Port of Mandy's skin-composer hook (GPL-3.0-or-later). **diagnose** (default) writes each distinct skin layer set and each decal tag set to `vicki-mod.log`. What the logs show: Vicki's model `0x6b13b6b43f959856` composes with `sets[0]=` (no overlay layers) and only two native layers, while other characters compose 9–19 native layers — so her tattoos are in the game's **decal** system (`collect_decals 0x37437d0`), not in the composer. Three hooks are placed (`0x27bf6c0`, `0x37437d0`, `0x3745230`), but the decoration hook's ped never matched the local player's, so every decal logged `[other]` and no key could be attributed to Vicki; **as of 0.9.10 neither route removes tattoos**. 0.9.10 makes that diagnosable instead of silent: `wears::code_ready` no longer waits for the disabled wardrobe hooks (a co-installed Kerosene could otherwise keep the skin hooks from ever being placed), the first eight decoration calls log `ped` vs `local`, each decal line carries `after model=…`, and when the decoration hook never runs at all, decals are tagged `[unwatched]` and filter falls back to every ped instead of doing nothing. |
 | **Wardrobe hooks off — Kerosene compatibility** (0.9.9) | Kerosene's MetaPed path hooks the game's dress routine and re-applies a look every second; our `wears.rs` hooks the same routine and replaces the look. Both at once fight over the look (double dressing, flicker, outfit override cleared). Since the tattoo routes do not work yet there was nothing to gain from keeping our hooks, so `wears::install` places **no** wardrobe patch. Body shape, the thigh slider and the skin hooks are independent of it and stay on. The wardrobe code is kept and still compiled (`#[allow(dead_code)]`) so it can be switched back on. |
 | **Settings file version** (0.9.9) | `vicki-mod.ini` now carries `ini_version = 2`. An older file (no version line, `slim = 0` from the 0.9.4-era default) is migrated once to the current defaults (slim 13%, thigh 17%) and rewritten, so upgrading no longer needs the ini deleted — the earlier "the slider does nothing until I touch it once" was exactly that old `slim = 0` overriding the new default. |
+| **Settings hot reload** (0.9.11) | The ini has always been re-read by the main loop; 0.9.11 makes that safe to rely on while testing. It is read every 500 ms, so a saved edit applies in about a second with the game running: `slim`, `thigh`, `skin`, `tattoo_keys`, `skin_model`, `wardrobe`, `story_garments`, `mod` go live, and the log writes one `settings: ...` line when the values really changed. Only `lucia = <character>` and `lucia_body = theirs` wait for a new ped (scene change or reload). Two hardenings: a file caught half-written (editors that truncate before writing, e.g. Notepad) is skipped for that tick instead of being read as an old ini and resetting the sliders over the user's text, and a BOM saved by an editor is stripped so `mod = ...` is not read as `\uFEFFmod`. Save from one place at a time — the F5 menu rewrites the whole file on any change. |
+| **Configurable menu key** (0.9.12, from upstream 2.2) | A new **Menu key** row in the menu: press Enter, then the key you want (Escape keeps the old one); `menu_key` in the ini takes F1–F12, a letter, a digit, Numpad0–9, Insert/Delete/Home/End/Page Up/Down/Tab, or a virtual-key code like `0x77`. Default stays F5. This is the clean fix for the F5 / WorldSmith trainer camera-toggle conflict: with a key of one's own the 300 ms hide is not needed (and is applied only while F5 is the menu key). A menu key that the picker also uses (a letter, a digit, Space, Backspace, Page Up/Down) types into the picker's search instead of closing the menu, as upstream does. |
 
 Not ported: A1 datapatch acceleration (upstream abandoned the memory-patch scheme),
 the watchdog (upstream fixed the invisible bug with wardrobe guards). The 0.9.1 global
@@ -70,3 +77,10 @@ upstream [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory/vicki-mod) A
 which contains code ported from Darner (the hook mechanism, callhook, by TrustNo1 and
 Darner's contributors). Our changes (Pre-load / F5 fix / A3 log) are released under
 GPL-3.0-or-later as well.
+
+The configurable menu key (0.9.12) is ported from the same author's successor project
+[Sweet-Victory/protagonist-swap-mod](https://github.com/Sweet-Victory/protagonist-swap-mod)
+alpha 2.2 (GPL-3.0-or-later): its `menu_key` setting, `key_name` / `key_allowed`, the menu's
+"Menu key" capture and the picker-key precedence, fitted to this build's modules. Its 2.x
+notes on skeleton swap, moves and story characters were read for the comparison only — no code
+from those features is included.

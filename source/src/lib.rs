@@ -49,7 +49,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.9.0 (alpha 5.0 + A3 + preload + F5 fix)";
+const VERSION: &str = "Vicki Mod 0.9.4 (alpha 5.1 + A3 + preload + F5 fix + 3-state wardrobe)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;
@@ -267,7 +267,6 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     if let Some(line) = settings::reload() {
         log(&line);
     }
-
     // The hooks: once the code at every hook's place has been as this build has it for 3 s
     // (the runtime may still be setting the code up right after the image appears).
     let mut steady = 0;

@@ -216,7 +216,7 @@ fn item_text(item: Item) -> (&'static str, String) {
             let look = if n == 0 { settings::look(lead) } else { settings::look(lead).min(n - 1) };
             ("Outfit", if n == 0 { look.to_string() } else if look >= own { "Base skin".into() } else { format!("{look} of {}", n - 1) })
         }
-        Item::Wardrobe(lead) => ("Wardrobe", on_off(settings::wardrobe(lead) != Wardrobe::Off)),
+        Item::Wardrobe(lead) => ("Wardrobe", settings::wardrobe_label(settings::wardrobe(lead)).to_string()),
         Item::Body(lead) => ("Body", if settings::body_theirs(lead) { "Theirs".into() } else { format!("{}'s own", lead_name(lead)) }),
         Item::Moves(lead) => (
             "Moves",
@@ -239,13 +239,11 @@ fn item_help(item: Item) -> String {
             0 => format!("One of {}'s own outfits", short_name(lead)),
             n => format!("One of {}'s own {n} outfits", short_name(lead)),
         },
-        Item::Wardrobe(lead) => {
-            if settings::wardrobe(lead) == Wardrobe::Off {
-                format!("{} stays in the outfit above", short_name(lead))
-            } else {
-                format!("Clothes from the game's wardrobe and shops go on {}", short_name(lead))
-            }
-        }
+        Item::Wardrobe(lead) => match settings::wardrobe(lead) {
+            Wardrobe::Off => format!("{} stays in the outfit above", short_name(lead)),
+            Wardrobe::Auto => format!("Wardrobe and shops dress {}; story outfits merged onto her", short_name(lead)),
+            Wardrobe::On => format!("Every game outfit goes on as-is; cutscenes show the original Lucia"),
+        },
         Item::Body(lead) => {
             if settings::body_theirs(lead) {
                 format!("{}'s own body, as {}; load a save to switch body", short_name(lead), lead_name(lead))
@@ -291,12 +289,11 @@ fn change(item: Item, step: i32) {
             crate::log(&format!("menu: {}'s look {look}", lead_name(lead)));
         }
         Item::Wardrobe(lead) => {
-            // Lucia's ON is what was AUTO: the wardrobe's things go on, an outfit the game makes
-            // for Lucia herself does not.
-            let on = if lead == 0 { Wardrobe::Auto } else { Wardrobe::On };
-            let w = if settings::wardrobe(lead) == Wardrobe::Off { on } else { Wardrobe::Off };
+            // Three states, cycled with the arrow keys: off -> auto -> on -> off.
+            // AUTO is the immersive default; ON is the raw pass-through.
+            let w = settings::wardrobe_cycle(settings::wardrobe(lead), step);
             settings::set_wardrobe(lead, w);
-            crate::log(&format!("menu: {}'s wardrobe {}", lead_name(lead), if w == Wardrobe::Off { "OFF" } else { "ON" }));
+            crate::log(&format!("menu: {}'s wardrobe {}", lead_name(lead), settings::wardrobe_label(w)));
         }
         Item::Body(lead) => {
             settings::set_body(lead, !settings::body_theirs(lead));

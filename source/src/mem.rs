@@ -23,6 +23,11 @@ pub fn u8(address: usize) -> Option<u8> {
     bytes(address, &mut b).then(|| b[0])
 }
 
+pub fn u16(address: usize) -> Option<u16> {
+    let mut b = [0; 2];
+    bytes(address, &mut b).then(|| u16::from_le_bytes(b))
+}
+
 pub fn u32(address: usize) -> Option<u32> {
     let mut b = [0; 4];
     bytes(address, &mut b).then(|| u32::from_le_bytes(b))
@@ -40,6 +45,7 @@ pub fn write_u32(address: usize, value: u32) -> bool {
 }
 
 /// Writes `value` at `address` in our own process; false when the place cannot be written.
+#[allow(dead_code)] // Not used by the current hooks; kept next to `write_u32`.
 pub fn write_u64(address: usize, value: u64) -> bool {
     let mut done = 0usize;
     // SAFETY: a write within our own process, of eight bytes of ours.

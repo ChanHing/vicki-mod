@@ -1,3 +1,6 @@
 source/target/
 *.log
 *.log.1
+# Release zips are build output: rebuilt by scripts/build.sh, not carried in git.
+VickyMod-*-windows.zip
+.DS_Store

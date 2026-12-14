@@ -91,6 +91,7 @@ const CARD_X: i32 = 8;
 const CARD_W: i32 = WIDTH - 2 * CARD_X;
 const ITEM_X: i32 = CARD_X + 4;
 const ITEM_W: i32 = CARD_W - 8;
+#[allow(dead_code)] // The taller per-lead card is not drawn by the current layout.
 const ROLE_H: i32 = 76;
 const ROW_H: i32 = 32;
 const FOOT_H: i32 = 76;
@@ -109,7 +110,10 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// What can be chosen on the main screen. A lead who is themselves has only "plays as".
+/// `Plays` / `Body` / `Moves` belong to the wardrobe-era menu, off since 0.9.9; kept so the
+/// per-lead card can be brought back with the wardrobe hooks.
 #[derive(Clone, Copy, PartialEq)]
+#[allow(dead_code)]
 enum Item {
     Plays(usize),
     Outfit(usize),
@@ -118,10 +122,14 @@ enum Item {
     Moves(usize),
     Places,
     Mod,
+    Shape,
+    Skin,
+    Thigh,
 }
 
 /// The items under a lead's "plays as": none while the lead is themselves; the body switch only
 /// where it is offered at all, and never for the other lead (a ped of that model is that lead's).
+#[allow(dead_code)] // The per-lead sub-menu, off with the wardrobe hooks since 0.9.9.
 fn under(lead: usize) -> Vec<Item> {
     let key = settings::character(lead).key;
     if key == 0 {
@@ -138,7 +146,7 @@ fn under(lead: usize) -> Vec<Item> {
 
 /// Vicki edition: only Vicki's outfit and wardrobe, swap places and the mod switch.
 fn items() -> Vec<Item> {
-    vec![Item::Outfit(0), Item::Wardrobe(0), Item::Places, Item::Mod]
+    vec![Item::Outfit(0), Item::Wardrobe(0), Item::Shape, Item::Skin, Item::Thigh, Item::Places, Item::Mod]
 }
 
 /// Where everything of the main screen is: each item's place, each card's, and the height.
@@ -157,8 +165,8 @@ fn layout() -> (Vec<(Item, RECT)>, Vec<RECT>, i32) {
         cards.push(RECT { left: CARD_X, top, right: CARD_X + CARD_W, bottom: *y });
         *y += 8;
     };
-    card(vec![(Item::Outfit(0), ROW_H), (Item::Wardrobe(0), ROW_H)], &mut y);
-    card(vec![(Item::Places, ROW_H), (Item::Mod, ROW_H)], &mut y);
+    card(vec![(Item::Outfit(0), ROW_H), (Item::Wardrobe(0), ROW_H), (Item::Shape, ROW_H), (Item::Skin, ROW_H)], &mut y);
+    card(vec![(Item::Thigh, ROW_H), (Item::Places, ROW_H), (Item::Mod, ROW_H)], &mut y);
     (places, cards, y + FOOT_H)
 }
 
@@ -228,6 +236,9 @@ fn item_text(item: Item) -> (&'static str, String) {
         ),
         Item::Places => ("Swap places", on_off(settings::swap_places())),
         Item::Mod => ("Mod", on_off(!settings::restore())),
+        Item::Shape => ("Body shape", format!("{}% slim", settings::slim())),
+        Item::Skin => ("Skin", settings::skin_mode_word(settings::skin_mode()).to_string()),
+        Item::Thigh => ("Thigh", format!("{}% slim", settings::thigh())),
     }
 }
 
@@ -264,6 +275,26 @@ fn item_help(item: Item) -> String {
             }
         }
         Item::Mod => if settings::restore() { "Lucia and Jason are as the game has them" } else { "On" }.into(),
+        Item::Shape => {
+            if settings::slim() == 0 {
+                "Slimmer body, using the game's own body controls; 0% is her natural shape".into()
+            } else {
+                format!("Slimmer via the game's own body controls; height and face unchanged. {}%", settings::slim())
+            }
+        }
+        Item::Skin => match settings::skin_mode() {
+            0 => "Skin untouched".into(),
+            2 => "Mandy's nine tattoo-free layers; Vicki's face and body stay".into(),
+            3 => format!("Drop the tattoo keys from the ini ({} set)", settings::tattoo_keys_text().split(',').filter(|s| !s.is_empty()).count()),
+            _ => "Log Vicki's skin layers to vicki-mod.log (run once, then send it)".into(),
+        },
+        Item::Thigh => {
+            if settings::thigh() == 0 {
+                "Slimmer thighs only, using the game's own body controls; 0% is natural".into()
+            } else {
+                format!("Slimmer thighs via the game's own body controls; independent of Body Shape. {}%", settings::thigh())
+            }
+        }
     }
 }
 
@@ -310,6 +341,35 @@ fn change(item: Item, step: i32) {
         Item::Mod => {
             settings::set_restore(!settings::restore());
             crate::log(&format!("menu: mod {}", if settings::restore() { "OFF" } else { "ON" }));
+        }
+        Item::Shape => {
+            // 0 off, then 1% steps up to 20%, then back to 0. Height/face are untouched.
+            let cur = settings::slim();
+            let next = if cur == 0 && step > 0 {
+                1
+            } else {
+                (cur + step).clamp(0, 20)
+            };
+            settings::set_slim(next);
+            crate::log(&format!("menu: body shape slim {}%", next));
+        }
+        Item::Thigh => {
+            // 0 off, then 1% steps up to 20%, then back to 0. Independent of Body Shape.
+            let cur = settings::thigh();
+            let next = if cur == 0 && step > 0 {
+                1
+            } else {
+                (cur + step).clamp(0, 20)
+            };
+            settings::set_thigh(next);
+            crate::log(&format!("menu: thigh slim {}%", next));
+        }
+        Item::Skin => {
+            // off -> diagnose -> mandy -> filter -> off (both directions wrap).
+            let cur = settings::skin_mode() as i32;
+            let next = (cur + if step > 0 { 1 } else { 3 }).rem_euclid(4) as u8;
+            settings::set_skin_mode(next);
+            crate::log(&format!("menu: skin {}", settings::skin_mode_word(next)));
         }
     }
 }

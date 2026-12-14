@@ -1,4 +1,4 @@
-Vicki Mod 0.9.4 (alpha 5.1 + optimizations)
+Vicki Mod 0.9.9 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -36,10 +36,49 @@ Based on the upstream Alpha 5.1, with optimizations on top:
       included — are merged in. The animation lines up and she is still Vicki.
       On by default (story_garments = on in vicki-mod.ini).
 
-  Height
+  Height and body shape
       Vicki keeps her native height. The 0.9.1 body-scale experiment is gone:
       its actor-root anchor is a global scale that also grows scene characters
-      and breaks cutscenes.
+      and breaks cutscenes. NEW in 0.9.5: an optional Body shape slider (F5)
+      makes her slimmer through the game's OWN body controls — no scale and no
+      skeleton hook, so height and face stay as they are. Default 13% (a modest
+      slim). NEW in 0.9.8: a separate Thigh slider (F5 > Thigh, default 17%)
+      slims her thighs and butt more than the rest of her, independently.
+      Experimental: test a seated cutscene before relying on it. Ported from
+      Kerosene's Body Shape (GPL-3.0-or-later); see docs/body-shape-research.md.
+      0.9.7 fixed the slider direction (it was making her fatter, not slimmer).
+      The values are re-applied every 500 ms, so a cutscene that resets the
+      game's own values is corrected within half a second.
+
+  Skin: two tattoo-removal routes (NEW in 0.9.6, experimental)
+      Vicki's tattoos live in the game's decals system (game+0x37437d0),
+      not in the skin composer. F5 > Skin cycles off / diagnose / mandy /
+      filter:
+        diagnose  (default) logs "skin: layers" and "skin: decals tags"
+                  lines to vicki-mod.log. Run once so we can see Vicki's
+                  real layer and decal keys.
+        mandy     (route A) injects Mandy's nine tattoo-free skin layers.
+        filter    (route B) drops the keys in tattoo_keys from the ini
+                  (both skin layers and decal tags), keeping Vicki's own
+                  skin tone and non-tattoo decorations.
+      Both routes keep Vicki's face, body, hair and story outfits — this
+      only touches the skin/decoration overlays. Use skin_model (from the
+      diagnose log) to keep a route off other characters. See
+      docs/skin-routes.md. Off = as before.
+      NOTE: as of 0.9.9, none of the tattoo-removal routes (mandy/filter)
+      work yet — the diagnose data is still being collected. The hooks are
+      in place but the tattoo keys have not been identified.
+
+  Running with Kerosene, and the settings file (NEW in 0.9.9)
+      The outfit hooks this build used to place are switched OFF. Kerosene's
+      MetaPed path and ours hook the same dress routine and would fight over
+      the look (double dressing, flicker, a cleared outfit override), so this
+      build now carries only Body shape, Thigh and Skin. Nothing is lost for
+      now: the tattoo routes did not work yet either way.
+      vicki-mod.ini now records "ini_version = 2". An older file (no version
+      line, "slim = 0" from an earlier default) is migrated once to the current
+      defaults (slim 13%, thigh 17%) and rewritten. You no longer have to delete
+      the ini to make Body shape take effect.
 
   Wardrobe: three states, AUTO by default (NEW in 0.9.4)
       The F5 wardrobe now shows three clear states instead of two:
@@ -92,6 +131,17 @@ Left/Right change it, F5 closes it.
               and shops dress her and story costumes are merged onto her;
               Off: she stays in the outfit above; On: raw pass-through (Lucia
               returns in cutscenes).
+  Body shape  0% (natural) .. 20% slim, in 1% steps; default 13%. Makes her slimmer
+              with the game's own body controls (belly, hips, chest, love handles,
+              shoulders, arms, forearms, calves); height and face unchanged.
+              Experimental — set 0 to put her body back.
+  Thigh       0% (natural) .. 20% slim, in 1% steps; default 17%. Slims her
+              thighs and butt more than the rest, independently of Body Shape.
+  Skin        off / diagnose / mandy / filter (arrow keys cycle). diagnose
+              (default) logs her skin layers and decals; mandy and filter are two
+              ways to remove tattoos while she stays Vicki. NOTE: as of 0.9.9
+              none of the tattoo-removal routes work yet — the diagnose data is
+              still being collected. See docs/skin-routes.md.
   Swap places On: the real Vicki is shown as Lucia in story scenes.
   Mod         On, or Off (Lucia as the game has her).
 

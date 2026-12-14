@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering::Relaxed};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Wardrobe {
@@ -114,6 +114,7 @@ static BODY: [AtomicBool; LEADS] = [AtomicBool::new(false), AtomicBool::new(fals
 /// made while playing as them (the user, 2026-12-07). Left out of the release until what a
 /// playable lead's model carries can be given to the other model. The file's lines are still
 /// read and kept, so turning this on brings a setting back as it was.
+#[allow(dead_code)] // Read by the wardrobe code only, which is off since 0.9.9.
 pub const BODY_SWITCH: bool = true;
 /// TEST 22: whose moves (the brawling style) a lead built from a character's model gets:
 /// 0 the lead's own, 1 the other lead's, 2 the character's own. See `wears::body_lend`.
@@ -309,6 +310,86 @@ pub fn story_garments_files() -> bool {
     STORY_GARMENTS_FILES.load(Relaxed)
 }
 
+/// The format version of `vicki-mod.ini`. Bumped whenever a default changes in a way an old
+/// file would silently override (2 = the 0.9.9 sliders: slim 13%, thigh 17%).
+const INI_VERSION: u32 = 2;
+
+/// The Body Shape "slim" master slider, percent 0 (the character's own body) .. 20 (slimmest).
+/// Drives the game's own fat body controls (see `body.rs`). 13 by default: a fresh install makes
+/// her modestly slimmer. Kept here so the F5 menu and ini own one value.
+const SLIM_DEFAULT: i32 = 13;
+static SLIM: AtomicI32 = AtomicI32::new(SLIM_DEFAULT);
+
+pub fn slim() -> i32 {
+    SLIM.load(Relaxed)
+}
+
+pub fn set_slim(percent: i32) {
+    let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let p = percent.clamp(0, 20);
+    SLIM.store(p, Relaxed);
+    crate::body::set_slim(p);
+    save();
+}
+
+/// The thigh+butt slider (F5 > Thigh), percent 0 .. 20. 17 by default: her thighs and
+/// butt slim more than the rest of her body. Independent of the general slim slider.
+const THIGH_DEFAULT: i32 = 17;
+static THIGH: AtomicI32 = AtomicI32::new(THIGH_DEFAULT);
+
+pub fn thigh() -> i32 {
+    THIGH.load(Relaxed)
+}
+
+pub fn set_thigh(percent: i32) {
+    let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let p = percent.clamp(0, 20);
+    THIGH.store(p, Relaxed);
+    crate::body::set_thigh(p);
+    save();
+}
+
+/// Skin overlay mode: 0 off, 1 diagnose (default), 2 Mandy's tattoo-free skin, 3 filter the keys
+/// in `tattoo_keys`. Two independent routes to "no tattoos, still Vicki"; see `skin.rs`.
+static SKIN_MODE: AtomicU8 = AtomicU8::new(1);
+/// Hex keys of the skin overlay layers to drop in mode 3, from the ini.
+static TATTOO_KEYS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// Composer model hash a route is limited to (0 = every character), from the ini.
+static SKIN_MODEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn skin_mode() -> u8 {
+    SKIN_MODE.load(Relaxed)
+}
+
+pub fn skin_mode_word(mode: u8) -> &'static str {
+    match mode {
+        0 => "off",
+        2 => "mandy",
+        3 => "filter",
+        _ => "diagnose",
+    }
+}
+
+pub fn set_skin_mode(mode: u8) {
+    let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let m = mode.clamp(0, 3);
+    SKIN_MODE.store(m, Relaxed);
+    crate::skin::set_mode(m);
+    save();
+}
+
+pub fn tattoo_keys_text() -> String {
+    TATTOO_KEYS
+        .lock()
+        .map(|v| v.iter().map(|k| format!("{k:08x}")).collect::<Vec<_>>().join(","))
+        .unwrap_or_default()
+}
+
+pub fn skin_model_text() -> String {
+    let m = SKIN_MODEL.load(Relaxed);
+    if m == 0 { String::new() } else { format!("{m:016x}") }
+}
+
 const HEAD: &str = "\
 ; The Vicki Mod. Read again while the game runs.
 ; F5 in the game opens the menu, where all of these are set; its changes are written here.
@@ -324,6 +405,11 @@ const HEAD: &str = "\
 ; lucia_was_swapped, jason_was_swapped: kept by the mod (yes once that lead has played as someone else: only then is their own look given back).
 ; story_garments: on (default), with the wardrobe on, Vicki wears the prison outfit in the opening on her own face, hair and body; off, her own look there as before.
 ; story_garments_files: leave off (a test switch).
+; slim: 13 (default, a modest slim) .. 20 (slimmest). F5's Body Shape slider makes her slimmer using the game's own body controls; height and face are unchanged. Set from the F5 menu.
+; thigh: 0 (natural) .. 20 (slimmest), default 17. F5's Thigh slider is independent of Body Shape and makes her thighs and butt slimmer. Set from the F5 menu.
+; skin: diagnose (default, logs Vicki's skin overlay keys to vicki-mod.log), off, mandy (Mandy's nine tattoo-free skin layers, Vicki's face/body kept), or filter (drop the layers in tattoo_keys). Two routes to remove tattoos while she stays Vicki; set from F5.
+; tattoo_keys: comma-separated 8-digit hex overlay keys to drop when skin=filter. Leave empty until the diagnose log shows which keys are the tattoos.
+; skin_model: 16-digit hex composer model hash a route is limited to (0 = all characters). Set from the model= field in the diagnose log so other characters are untouched.
 ";
 
 pub fn file() -> Option<PathBuf> {
@@ -333,7 +419,7 @@ pub fn file() -> Option<PathBuf> {
 fn text_now() -> String {
     let head: String = HEAD.lines().map(|l| format!("{l}\r\n")).collect();
     format!(
-        "{head}mod = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nstory_garments_files = {}\r\n",
+        "{head}mod = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nstory_garments_files = {}\r\nslim = {}\r\nthigh = {}\r\nskin = {}\r\ntattoo_keys = {}\r\nskin_model = {}\r\nini_version = {}\r\n",
         if restore() { "off" } else { "on" },
         character(0).id,
         look(0),
@@ -353,12 +439,18 @@ fn text_now() -> String {
         recent_text(1),
         if story_garments() { "on" } else { "off" },
         if story_garments_files() { "on" } else { "off" },
+        slim(),
+        thigh(),
+        skin_mode_word(skin_mode()),
+        tattoo_keys_text(),
+        skin_model_text(),
+        INI_VERSION,
     )
 }
 
 fn summary() -> String {
     format!(
-        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, story garments' files {}",
+        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, story garments' files {}, slim {}%, thigh {}%, skin {}",
         if restore() { "OFF" } else { "ON" },
         character(0).name,
         look(0),
@@ -368,7 +460,10 @@ fn summary() -> String {
         wardrobe(1),
         if swap_places() { "ON" } else { "OFF" },
         if story_garments() { "ON" } else { "OFF" },
-        if story_garments_files() { "ON" } else { "OFF" }
+        if story_garments_files() { "ON" } else { "OFF" },
+        slim(),
+        thigh(),
+        skin_mode_word(skin_mode())
     )
 }
 
@@ -409,6 +504,45 @@ pub fn reload() -> Option<String> {
             "swap_places" => PLACES.store(matches!(v.as_str(), "on" | "1"), Relaxed),
             "story_garments" => STORY_GARMENTS.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
             "story_garments_files" => STORY_GARMENTS_FILES.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
+            "slim" => {
+                if let Ok(p) = v.parse::<i32>() {
+                    let p = p.clamp(0, 20);
+                    SLIM.store(p, Relaxed);
+                    crate::body::set_slim(p);
+                }
+            }
+            "thigh" => {
+                if let Ok(p) = v.parse::<i32>() {
+                    let p = p.clamp(0, 20);
+                    THIGH.store(p, Relaxed);
+                    crate::body::set_thigh(p);
+                }
+            }
+            "skin" => {
+                let m = match v.as_str() {
+                    "off" | "0" => 0,
+                    "mandy" => 2,
+                    "filter" => 3,
+                    _ => 1, // diagnose
+                };
+                SKIN_MODE.store(m, Relaxed);
+                crate::skin::set_mode(m);
+            }
+            "tattoo_keys" => {
+                let keys: Vec<u32> = v
+                    .split(',')
+                    .filter_map(|x| u32::from_str_radix(x.trim().trim_start_matches("0x"), 16).ok())
+                    .collect();
+                crate::skin::set_tattoo_keys(keys.clone());
+                if let Ok(mut t) = TATTOO_KEYS.lock() {
+                    *t = keys;
+                }
+            }
+            "skin_model" => {
+                let m = u64::from_str_radix(v.trim_start_matches("0x"), 16).unwrap_or(0);
+                SKIN_MODEL.store(m, Relaxed);
+                crate::skin::set_only_model(m);
+            }
             "lucia_body" => BODY[0].store(v == "theirs", Relaxed),
             "jason_body" => BODY[1].store(v == "theirs", Relaxed),
             "lend_extra" => {
@@ -466,6 +600,24 @@ pub fn reload() -> Option<String> {
             }
             _ => {}
         }
+    }
+    // An ini written before 0.9.9 has no `ini_version` line and still carries the old defaults
+    // (`slim = 0`, no `thigh`). Read as they are, those override the new sliders and the body
+    // looks untouched until one is moved once — reported 2026-12-15 ("瘦身必须点击一次才生效").
+    // Take the new defaults once here, write them back, and the file is a current one from then on.
+    let version: u32 = text
+        .lines()
+        .filter_map(|l| l.split(';').next())
+        .filter_map(|l| l.split_once('='))
+        .find(|(k, _)| k.trim().eq_ignore_ascii_case("ini_version"))
+        .and_then(|(_, v)| v.trim().parse().ok())
+        .unwrap_or(1);
+    if version < INI_VERSION {
+        SLIM.store(SLIM_DEFAULT, Relaxed);
+        THIGH.store(THIGH_DEFAULT, Relaxed);
+        crate::body::set_slim(SLIM_DEFAULT);
+        crate::body::set_thigh(THIGH_DEFAULT);
+        save();
     }
     // A file of an earlier version, or one written by hand, with a character for Lucia: she has
     // played as someone else. Kept in the file from here on.

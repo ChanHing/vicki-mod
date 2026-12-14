@@ -105,6 +105,7 @@ static REMOTE_CHANGES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU
 static REMOTE_POLLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static REMOTE_KEYS: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
 
+#[allow(dead_code)] // The remote-control test path, kept for the trainer-style F5 work.
 fn remote_button(name: &str) -> Option<(u32, i32)> {
     Some(match name {
         "up" => (0x0001, 0),
@@ -147,6 +148,7 @@ fn remote_button(name: &str) -> Option<(u32, i32)> {
 }
 
 /// The remote control's own thread (see above). Returns at once where `autotest.on` is not there.
+#[allow(dead_code)] // See remote_button.
 pub fn remote_run() {
     let Some(path) = crate::SELF_PATH.get() else { return };
     if !path.with_file_name("autotest.on").exists() {

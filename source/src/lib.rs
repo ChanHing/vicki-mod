@@ -13,6 +13,7 @@
 
 #![allow(non_snake_case, static_mut_refs, clippy::missing_safety_doc)]
 
+mod body;
 #[allow(dead_code)]
 mod datapatch;
 mod exports;
@@ -21,8 +22,14 @@ mod iat;
 mod mem;
 mod roster;
 mod settings;
+mod skin;
 mod ui;
+// The wardrobe hooks are turned off on purpose (0.9.9): Kerosene's MetaPed dress path and ours
+// fight over the same look, so `wears::install` places no patch. The code is kept, and kept
+// compiled, so the hooks can be switched back on; its warnings are only noise while it is off.
+#[allow(dead_code)]
 mod watch;
+#[allow(dead_code)]
 mod wears;
 
 use std::ffi::c_void;
@@ -49,7 +56,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.9.4 (alpha 5.1 + A3 + preload + F5 fix + 3-state wardrobe)";
+const VERSION: &str = "Vicki Mod 0.9.9 (alpha 5.1 + A3 + preload + F5 fix + 3-state wardrobe + body shape + skin routes)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;
@@ -267,6 +274,9 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     if let Some(line) = settings::reload() {
         log(&line);
     }
+    // Body Shape uses the game's own control setter; independent of the wardrobe hooks, so it
+    // is bound here. It stays off until the F5 slider is moved (see body.rs).
+    body::init(game);
     // The hooks: once the code at every hook's place has been as this build has it for 3 s
     // (the runtime may still be setting the code up right after the image appears).
     let mut steady = 0;
@@ -303,7 +313,11 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         }
         // Test 22: what "body: theirs" lent to a character's record goes back after a few seconds.
         wears::body_give_back(None, true);
-        std::thread::sleep(Duration::from_secs(1));
+        // Body Shape: re-apply the slim sliders frequently (the game may reset its own values,
+        // especially during cutscenes). Every 500 ms — cheap (a few dozen reads and writes) and
+        // still well inside the roughly once-a-second reset the cutscenes do.
+        body::tick();
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 /// Walks this process's memory for the start of a mapped image whose PE header is the game's.

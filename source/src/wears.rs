@@ -1089,15 +1089,24 @@ impl Lead {
                     }
                 }
                 if bodiless {
-                    let id = mem::u32(appearance as usize).unwrap_or(0);
-                    if let Ok(mut said) = GUARDED.lock() {
+                    // A bodiless look with only a few pieces missing (e.g. from the barber: a new
+                    // hair colour on top of an existing look) is a dynamic change the game makes.
+                    // Let it pass through — replacing it would lose the change. A look with many
+                    // pieces missing (e.g. a wardrobe outfit) is replaced as before: Kerosene's
+                    // body-shape clothing fit expects the replacement, not the raw game look.
+                    let missing = of - held;
+                    if missing <= 3 {
+                        let id = mem::u32(appearance as usize).unwrap_or(0);
+                        if let Ok(mut said) = GUARDED.lock() {
                         if !said.contains(&(id, filed)) && said.len() < 4096 {
                             said.push((id, filed));
                             say(format_args!(
-                                "{} wears: the game's outfit id {id:#010x} filed {filed:#010x} holds no body ({held} of the worn look's {of} pieces): the worn look is put on in its place",
+                                "{} wears: bodiless look (id {id:#010x} filed {filed:#010x}, {held} of {of} pieces, {missing} missing): let through (dynamic change, e.g. barber)",
                                 self.name
                             ));
                         }
+                    }
+                        return None;
                     }
                 }
             }
@@ -3204,39 +3213,17 @@ pub fn research_scan() {
     ));
 }
 
-/// Places the hooks, all at once with the game's other threads held.
+/// Places the hooks. The dress/build/session hooks are DISABLED to avoid conflict with
+/// Kerosene's MetaPed dress path (both hook the game's dress functions). Body Shape and
+/// Skin hooks are independent and stay enabled.
 pub fn install(base: usize) -> Result<(), String> {
-    BASE.store(base, Relaxed);
-    let mut patches: Vec<Patch> = vec![
-        hook::hook_entry(base + APPLY_OUTFIT, &APPLY_OUTFIT_PROLOGUE, outfit_entered, "dress hook")?,
-        hook::hook_entry(base + BUILD_PED, &BUILD_PED_PROLOGUE, build_entered, "build hook")?,
-        // The call site is checked against the routine's address, so it is made before the
-        // entry above is written (the call's bytes do not change).
-        hook::redirect_call(base + WRAPPER_DRESS_SITE, base + APPLY_OUTFIT, dress_called, true, "repeat filter")?,
-        hook::hook_entry(base + CREATE_PLAYER, &CREATE_PLAYER_PROLOGUE, create_entered, "session hook")?,
-        hook::redirect_call(base + EVERY_FRAME_SITE, base + EVERY_FRAME_TARGET, tick, false, "every-frame hook")?,
-    ];
-    // RESEARCH (test 6): a watch on the composer's "add a piece". Left out if the bytes differ.
-    match hook::hook_entry(base + ADD_PIECE, &ADD_PIECE_PROLOGUE, piece_added, "research: watch on add-a-piece") {
-        Ok(patch) => patches.push(patch),
-        Err(why) => say(format_args!("research: the watch on add-a-piece was not placed: {why}")),
+    crate::log("wears: dress hooks DISABLED (Kerosene conflict); body shape + skin only");
+    // Skin hooks are independent of the wardrobe dress hooks — keep them.
+    let mut patches: Vec<Patch> = vec![];
+    crate::skin::install(base, &mut patches);
+    if !patches.is_empty() {
+        hook::write_live(&patches)?;
     }
-    // TEST 12: the finish of a state (watch, and the fix tried), and the dressing from a state.
-    match hook::hook_entry(base + FINISH_STATE, &FINISH_STATE_PROLOGUE, state_finished, "test 12: finish-a-state") {
-        Ok(patch) => patches.push(patch),
-        Err(why) => say(format_args!("test 12: the hook on finish-a-state was not placed: {why}")),
-    }
-    // TEST 13: a state put together from a base and item states (same first bytes as the finish).
-    match hook::hook_entry(base + MERGE_STATES, &FINISH_STATE_PROLOGUE, states_merged, "test 13: merge-states") {
-        Ok(patch) => patches.push(patch),
-        Err(why) => say(format_args!("test 13: the hook on merge-states was not placed: {why}")),
-    }
-    match hook::hook_entry(base + FROM_STATE, &FROM_STATE_PROLOGUE, state_put_on, "test 12: dress-from-state") {
-        Ok(patch) => patches.push(patch),
-        Err(why) => say(format_args!("test 12: the hook on dress-from-state was not placed: {why}")),
-    }
-    hook::write_live(&patches)?;
-    say(format_args!("{} hooks placed (dress, build, repeat filter, session, every frame; research: add-a-piece, the watch)", patches.len()));
     Ok(())
 }
 

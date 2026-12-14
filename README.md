@@ -4,9 +4,12 @@ Optimization project for [Sweet-Victory/vicki-mod](https://github.com/Sweet-Vict
 following the engineering practices of [larpcity/larp](https://github.com/larpcity/larp/releases)
 latest stable **v1.3.0**.
 
-## Current version: 0.9.4 (upstream Alpha 5.1 + preload + F5 fix + A3 log + story outfits + 3-state wardrobe)
+## Current version: 0.9.9 (upstream Alpha 5.1 + preload + F5 fix + A3 log + story outfits + 3-state wardrobe + body shape + thigh slider + skin routes; wardrobe hooks off for Kerosene)
 
-Release file: `VickyMod-0.9.4-windows.zip` (for-Darner/vicki-mod.dll, for-CNF/winmm.dll, README.txt, README-zh.txt)
+Release file: `VickyMod-0.9.9-windows.zip` (for-Darner/vicki-mod.dll, for-CNF/winmm.dll, README.txt, README-zh.txt)
+
+Upstream check (2026-12-15): the newest upstream release is still **Alpha 5.1**
+(2026-12-13, commit `6ca8e71`) — nothing newer to merge.
 
 ### Based on: upstream Alpha 5.1 (2026-12-12)
 
@@ -26,6 +29,11 @@ outright. The datapatch memory-patch scheme and the lipstick rule are gone upstr
 | **A3 log** | One kept-open file handle with batched writes, a header carrying the machine's facts (host/pid/CPUs/RAM), and a roll-over at 2 MiB (vicki-mod.log.1). |
 | **Story outfits** (from Alpha 5.1) | Story animations (sitting, hand actions) are calibrated for the story outfit's shoe height, so forcing Vicki's heeled looks (11-14) left a seated pose floating and hands above objects. 0.9.2 simply let the game dress her, which also reverted her face to the original Lucia. 0.9.3 uses Alpha 5.1's piece lists: in a cutscene she keeps Vicki's face, body and hair, and only the scene's garments (shoes included) are merged in — the animation lines up and she is still Vicki. On by default (`story_garments = on`). |
 | **Three-state wardrobe, `Auto` by default** (0.9.4) | The F5 wardrobe now shows three distinct states — `Off` / `Auto` / `On` — instead of disguising `Auto` as "on". The default is **`Auto`** (`wardrobe = auto` in the ini): the game's wardrobe, barber and shops dress Vicki **and** story costumes are merged onto her own face and body, so chapter-1 yacht dresses and cutscenes keep working. `On` (ini `full`) is the raw pass-through that brings back the original Lucia in cutscenes — available, but not the default and not recommended. Old ini files saying `on` are still read as `Auto` for Lucia, so upgrading cannot silently break story dresses. |
+| **Body Shape — slimmer slider** (0.9.5–0.9.8, experimental) | An F5 **Body shape** slider (0–20% slim, in **1% steps**, default **13%**) makes Vicki slimmer using the game's **own body-control store and setter** (port of Kerosene's Body Shape core, GPL-3.0-or-later; credits in `docs/body-shape-research.md`). 0.9.7 fixed the slider direction (it was making her fatter); 0.9.8 moved the butt control into the thigh slider and widened coverage to 8 controls (belly, hips, chest, love handles, shoulders, upper arm, forearm, calf). Values are written relative to her own base, read once and restored at 0%. Re-applied every 500 ms, so a cutscene that resets the game's values is corrected within half a second. **Height, face and skeleton are untouched** — no global scale, no skeleton hook — so it cannot reproduce the 0.9.1 cutscene misalignment. Wrong game build or a hooked routine → signature check fails, the module stays off. |
+| **Thigh — thigh + butt slider** (0.9.8, experimental) | An F5 **Thigh** slider (0–20%, 1% steps, default **17%**) drives the thigh and butt fat controls only, independent of Body shape: her thighs and butt can be slimmer (or more natural) than the rest of her body. |
+| **Skin — two tattoo-removal routes** (0.9.6, experimental, **not working yet**) | An F5 **Skin** setting cycles `off → diagnose → mandy → filter`. Port of Mandy's skin-composer hook (GPL-3.0-or-later). **diagnose** (default) writes each distinct skin overlay-layer set and each decal tag set to `vicki-mod.log`. What the logs show so far: Vicki's model `0x6b13b6b43f959856` composes with `sets[0]=` (no overlay layers at all) and two native layers, so the tattoos are **not** in the compose_skin layers — the filter route has nothing to drop and the mandy route replaces the whole skin, not only the tattoos. Three hooks are in place (compose_skin `0x27bf6c0`, collect_decals `0x37437d0`, apply_decor `0x3745230`) and the diagnose log records the decal keys, but which key is a tattoo is not identified yet, so **as of 0.9.9 neither route removes tattoos**. See `docs/skin-routes.md` for the state and the next step. |
+| **Wardrobe hooks off — Kerosene compatibility** (0.9.9) | Kerosene's MetaPed path hooks the game's dress routine and re-applies a look every second; our `wears.rs` hooks the same routine and replaces the look. Both at once fight over the look (double dressing, flicker, outfit override cleared). Since the tattoo routes do not work yet there was nothing to gain from keeping our hooks, so `wears::install` places **no** wardrobe patch. Body shape, the thigh slider and the skin hooks are independent of it and stay on. The wardrobe code is kept and still compiled (`#[allow(dead_code)]`) so it can be switched back on. |
+| **Settings file version** (0.9.9) | `vicki-mod.ini` now carries `ini_version = 2`. An older file (no version line, `slim = 0` from the 0.9.4-era default) is migrated once to the current defaults (slim 13%, thigh 17%) and rewritten, so upgrading no longer needs the ini deleted — the earlier "the slider does nothing until I touch it once" was exactly that old `slim = 0` overriding the new default. |
 
 Not ported: A1 datapatch acceleration (upstream abandoned the memory-patch scheme),
 the watchdog (upstream fixed the invisible bug with wardrobe guards). The 0.9.1 global
@@ -49,6 +57,8 @@ and removing the mod.
 ## Documentation
 
 - [docs/story-dresses-and-wardrobe.md](docs/story-dresses-and-wardrobe.md) — the three-state wardrobe and why `Auto` is the default, the root cause of the 0.5.0 chapter-1 yacht "story dress does not apply" bug, how story_merge prevents a repeat, and what to check in the log
+- [docs/body-shape-research.md](docs/body-shape-research.md) — the Kerosene body-control mechanism, why shape (unlike scale) is safe for cutscenes, the port plan, the tattoo-removal investigation, risks and credits
+- [docs/skin-routes.md](docs/skin-routes.md) — the two tattoo-removal routes (Mandy's layers vs. filtering Vicki's own), why skin and face cannot be split in Mandy's build, the diagnose step, and how to set `tattoo_keys` / `skin_model`
 - [docs/optimization-from-mandy-mod.md](docs/optimization-from-mandy-mod.md) — optimization directions learned from the Mandy LarpMod experimental build (body profile injection, structured logging, secondary-protagonist detection, more)
 - [docs/optimization-directions-0.9.md](docs/optimization-directions-0.9.md) — optimization directions from 0.9.0 (performance / stability / compatibility / features / engineering, with a priority table)
 - [docs/optimization-directions.md](docs/optimization-directions.md) — historical: directions from the Alpha 4.0 era (mostly done in 0.5.0)

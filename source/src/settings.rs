@@ -470,7 +470,7 @@ const HEAD: &str = "\
 ; story_garments_files: leave off (a test switch).
 ; slim: 13 (default, a modest slim) .. 20 (slimmest). F5's Body Shape slider makes her slimmer using the game's own body controls; height and face are unchanged. Set from the F5 menu.
 ; thigh: 0 (natural) .. 20 (slimmest), default 17. F5's Thigh slider is independent of Body Shape and makes her thighs and butt slimmer. Set from the F5 menu.
-; skin: diagnose (default, logs Vicki's skin overlay keys to vicki-mod.log), off, mandy (Mandy's nine tattoo-free skin layers, Vicki's face/body kept), or filter (drop the layers in tattoo_keys). Two routes to remove tattoos while she stays Vicki; set from F5.
+; skin: diagnose (default, logs the skin overlay keys and the ped's MetaPed components to vicki-mod.log), off, mandy (Mandy's nine tattoo-free skin layers, Vicki's face/body kept), or filter (drop the layers in tattoo_keys). Two routes to remove tattoos while she stays Vicki; set from F5.
 ; tattoo_keys: comma-separated 8-digit hex overlay keys to drop when skin=filter. Leave empty until the diagnose log shows which keys are the tattoos.
 ; skin_model: 16-digit hex composer model hash a route is limited to (0 = all characters). Set from the model= field in the diagnose log so other characters are untouched.
 ";

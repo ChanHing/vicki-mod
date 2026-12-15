@@ -1,4 +1,4 @@
-Vicki Mod 0.9.12 (alpha 5.1 + optimizations)
+Vicki Mod 0.9.13 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,

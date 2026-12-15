@@ -20,6 +20,7 @@ mod exports;
 mod hook;
 mod iat;
 mod mem;
+mod metaped;
 mod roster;
 mod settings;
 mod skin;
@@ -56,7 +57,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.9.12 (alpha 5.1 + A3 + preload + configurable menu key + 3-state wardrobe + body shape + skin routes + ini hot reload)";
+const VERSION: &str = "Vicki Mod 0.9.13 (alpha 5.1 + A3 + preload + configurable menu key + 3-state wardrobe + body shape + skin routes + ini hot reload + MetaPed diagnose)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;
@@ -277,6 +278,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     // Body Shape uses the game's own control setter; independent of the wardrobe hooks, so it
     // is bound here. It stays off until the F5 slider is moved (see body.rs).
     body::init(game);
+    metaped::init(game);
     // The hooks: once the code at every hook's place has been as this build has it for 3 s
     // (the runtime may still be setting the code up right after the image appears).
     let mut steady = 0;
@@ -317,6 +319,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         // especially during cutscenes). Every 500 ms — cheap (a few dozen reads and writes) and
         // still well inside the roughly once-a-second reset the cutscenes do.
         body::tick();
+        metaped::tick();
         std::thread::sleep(Duration::from_millis(500));
     }
 }

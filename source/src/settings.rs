@@ -406,6 +406,41 @@ pub fn set_thigh(percent: i32) {
     save();
 }
 
+/// The muscle slider (F5 > Muscle), percent 0 (the character's own) .. 20 (most muscle).
+/// Drives the game's own muscle body controls (Kerosene 0.10.0's table; see `body.rs`).
+const MUSCLE_DEFAULT: i32 = 0;
+static MUSCLE: AtomicI32 = AtomicI32::new(MUSCLE_DEFAULT);
+
+pub fn muscle() -> i32 {
+    MUSCLE.load(Relaxed)
+}
+
+pub fn set_muscle(percent: i32) {
+    let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let p = percent.clamp(0, 20);
+    MUSCLE.store(p, Relaxed);
+    crate::body::set_muscle(p);
+    save();
+}
+
+/// The height slider (F5 > Height), percent of the character's own size: 100 (her own height)
+/// .. 125 (tallest). Kerosene's "size" mechanism: the entity matrices' spare w slots, held
+/// every tick because the game puts its own back. Never below her own size.
+const HEIGHT_DEFAULT: i32 = 100;
+static HEIGHT: AtomicI32 = AtomicI32::new(HEIGHT_DEFAULT);
+
+pub fn height() -> i32 {
+    HEIGHT.load(Relaxed)
+}
+
+pub fn set_height(percent: i32) {
+    let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let p = percent.clamp(100, 125);
+    HEIGHT.store(p, Relaxed);
+    crate::body::set_height(p);
+    save();
+}
+
 /// Skin overlay mode: 0 off, 1 diagnose (default), 2 Mandy's tattoo-free skin, 3 filter the keys
 /// in `tattoo_keys`. Two independent routes to "no tattoos, still Vicki"; see `skin.rs`.
 static SKIN_MODE: AtomicU8 = AtomicU8::new(1);
@@ -468,8 +503,10 @@ const HEAD: &str = "\
 ; lucia_was_swapped, jason_was_swapped: kept by the mod (yes once that lead has played as someone else: only then is their own look given back).
 ; story_garments: on (default), with the wardrobe on, Vicki wears the prison outfit in the opening on her own face, hair and body; off, her own look there as before.
 ; story_garments_files: leave off (a test switch).
-; slim: 13 (default, a modest slim) .. 20 (slimmest). F5's Body Shape slider makes her slimmer using the game's own body controls; height and face are unchanged. Set from the F5 menu.
+; slim: 13 (default, a modest slim) .. 20 (slimmest). F5's Body Shape slider makes her slimmer using the game's own fat body controls (belly, hips, chest, love handles, shoulders, arms, forearms, calves, back, neck); height and face are unchanged. Set from the F5 menu.
 ; thigh: 0 (natural) .. 20 (slimmest), default 17. F5's Thigh slider is independent of Body Shape and makes her thighs and butt slimmer. Set from the F5 menu.
+; muscle: 0 (natural) .. 20 (most muscle), default 0. F5's Muscle slider adds muscle through the game's own muscle controls (Kerosene 0.10.0's table). Set from the F5 menu.
+; height: 100 (her own height) .. 125 (tallest), default 100. F5's Height slider scales her body via the game's own entity matrices (Kerosene size); never below her own. Taller bodies stand on slightly bent knees without Kerosene's pose-hook fix. Set from the F5 menu.
 ; skin: diagnose (default, logs the skin overlay keys and the ped's MetaPed components to vicki-mod.log), off, mandy (Mandy's nine tattoo-free skin layers, Vicki's face/body kept), or filter (drop the layers in tattoo_keys). Two routes to remove tattoos while she stays Vicki; set from F5.
 ; tattoo_keys: comma-separated 8-digit hex overlay keys to drop when skin=filter. Leave empty until the diagnose log shows which keys are the tattoos.
 ; skin_model: 16-digit hex composer model hash a route is limited to (0 = all characters). Set from the model= field in the diagnose log so other characters are untouched.
@@ -482,7 +519,7 @@ pub fn file() -> Option<PathBuf> {
 fn text_now() -> String {
     let head: String = HEAD.lines().map(|l| format!("{l}\r\n")).collect();
     format!(
-        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nstory_garments_files = {}\r\nslim = {}\r\nthigh = {}\r\nskin = {}\r\ntattoo_keys = {}\r\nskin_model = {}\r\nini_version = {}\r\n",
+        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nstory_garments_files = {}\r\nslim = {}\r\nthigh = {}\r\nmuscle = {}\r\nheight = {}\r\nskin = {}\r\ntattoo_keys = {}\r\nskin_model = {}\r\nini_version = {}\r\n",
         if restore() { "off" } else { "on" },
         menu_key_name(),
         character(0).id,
@@ -505,6 +542,8 @@ fn text_now() -> String {
         if story_garments_files() { "on" } else { "off" },
         slim(),
         thigh(),
+        muscle(),
+        height(),
         skin_mode_word(skin_mode()),
         tattoo_keys_text(),
         skin_model_text(),
@@ -514,7 +553,7 @@ fn text_now() -> String {
 
 fn summary() -> String {
     format!(
-        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, story garments' files {}, slim {}%, thigh {}%, skin {}, menu key {}",
+        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, story garments' files {}, slim {}%, thigh {}%, muscle {}%, height {}%, skin {}, menu key {}",
         if restore() { "OFF" } else { "ON" },
         character(0).name,
         look(0),
@@ -527,6 +566,8 @@ fn summary() -> String {
         if story_garments_files() { "ON" } else { "OFF" },
         slim(),
         thigh(),
+        muscle(),
+        height(),
         skin_mode_word(skin_mode()),
         menu_key_name()
     )
@@ -589,6 +630,20 @@ pub fn reload() -> Option<String> {
                     let p = p.clamp(0, 20);
                     THIGH.store(p, Relaxed);
                     crate::body::set_thigh(p);
+                }
+            }
+            "muscle" => {
+                if let Ok(p) = v.parse::<i32>() {
+                    let p = p.clamp(0, 20);
+                    MUSCLE.store(p, Relaxed);
+                    crate::body::set_muscle(p);
+                }
+            }
+            "height" => {
+                if let Ok(p) = v.parse::<i32>() {
+                    let p = p.clamp(100, 125);
+                    HEIGHT.store(p, Relaxed);
+                    crate::body::set_height(p);
                 }
             }
             "menu_key" => {

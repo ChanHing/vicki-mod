@@ -54,6 +54,26 @@ const SLIM_CONTROLS: &[SlimControl] = &[
     SlimControl { more: 0x6D82_64CA, less: 0xFB03_9566 }, // shoulder fat
     SlimControl { more: 0xC8A4_1369, less: 0x5A70_29E5 }, // upper arm fat
     SlimControl { more: 0x7E5F_130B, less: 0x49C5_AC98 }, // forearm fat
+    SlimControl { more: 0x722B_3991, less: 0xE794_22CF }, // back fat (Kerosene 0.10.0)
+    SlimControl { more: 0x3346_33C1, less: 0xEFC4_DBFF }, // neck fat (Kerosene 0.10.0)
+];
+
+/// The muscle controls (Kerosene 0.10.0's table): one input each, driven by the Muscle slider.
+const MUSCLE_CONTROLS: &[u32] = &[
+    0xF8CA_1901, // chest muscle
+    0x860A_629A, // belly muscle
+    0x3F08_8CD7, // love handles muscle
+    0xFC1A_AED3, // hip muscle
+    0x2267_FEEB, // butt muscle
+    0x9E37_DC2E, // thigh muscle
+    0x798A_A11F, // calf muscle
+    0xAB82_DA7B, // shoulder muscle
+    0x3765_7A6B, // upper arm muscle
+    0xC0FD_5915, // biceps
+    0xA981_E727, // triceps
+    0x33C4_E1EA, // forearm muscle
+    0x083E_8443, // back muscle
+    0x97D1_11CF, // neck muscle
 ];
 
 /// The thigh + butt pair, driven by its own slider (F5 > Thigh), separate from the general slim.
@@ -71,6 +91,13 @@ static STOPPED: AtomicBool = AtomicBool::new(false);
 /// already matches the F5 menu.
 static SLIM: AtomicI32 = AtomicI32::new(13);
 
+/// The muscle slider, percent 0..20 (Kerosene's muscle controls). 0 = natural.
+static MUSCLE: AtomicI32 = AtomicI32::new(0);
+
+/// The height slider, percent of the character's own size: 100 = natural, up to 125
+/// (Kerosene's size mechanism: the entity matrices' spare w slots). Never below her own.
+static HEIGHT: AtomicI32 = AtomicI32::new(100);
+
 /// All mutable state about the ped we last wrote, behind one lock.
 #[derive(Default)]
 struct State {
@@ -79,11 +106,14 @@ struct State {
     base: HashMap<u32, f32>,
     /// The controls we wrote and the values we wrote, so they can be restored.
     written: HashMap<u32, f32>,
+    /// This character's own size factor ("size - 1" + 1 of her entity matrix), read before
+    /// anything of ours was written. 0 = not read yet.
+    own: f32,
 }
 fn state() -> &'static Mutex<State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
     S.get_or_init(|| {
-        Mutex::new(State { ped: 0, base: HashMap::new(), written: HashMap::new() })
+        Mutex::new(State { ped: 0, base: HashMap::new(), written: HashMap::new(), own: 0.0 })
     })
 }
 
@@ -133,6 +163,22 @@ pub fn slim() -> i32 {
 
 pub fn set_slim(percent: i32) {
     SLIM.store(percent.clamp(0, 20), Relaxed);
+}
+
+pub fn muscle() -> i32 {
+    MUSCLE.load(Relaxed)
+}
+
+pub fn set_muscle(percent: i32) {
+    MUSCLE.store(percent.clamp(0, 20), Relaxed);
+}
+
+pub fn height() -> i32 {
+    HEIGHT.load(Relaxed)
+}
+
+pub fn set_height(percent: i32) {
+    HEIGHT.store(percent.clamp(100, 125), Relaxed);
 }
 
 /// The thigh-only slider, percent 0..20, driven by F5 > Thigh. Independent of the general slim.
@@ -243,6 +289,71 @@ fn restore(store: usize, st: &mut State) {
     st.written.clear();
 }
 
+// ---- height (Kerosene's "size") -----------------------------------------------------------
+// Rows 1 and 2 of the ped's entity matrix (+0x40) hold "size - 1" in their spare w slots
+// (+0x1C, +0x2C), and so do three more matrices the ped owns (+0x28 -> +0x160 and +0x1E0,
+// +0x38 -> +0x50). The game puts them back, so they are held every tick. Never below the
+// character's own size, never above 1.25x.
+
+/// A 4x4 matrix of floats at `address`, read as bytes (mem::bytes takes bytes).
+fn mat16(address: usize) -> Option<[f32; 16]> {
+    let mut b = [0u8; 64];
+    if !mem::bytes(address, &mut b) {
+        return None;
+    }
+    let mut m = [0f32; 16];
+    for (i, slot) in m.iter_mut().enumerate() {
+        *slot = f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().ok()?);
+    }
+    Some(m)
+}
+
+/// The character's own size factor right now: 1 + the w slot of her entity matrix.
+fn size_now(ped: usize) -> f32 {
+    let Some(m) = mat16(ped + 0x40) else { return 0.0 };
+    let w = m[7];
+    if !w.is_finite() || w.abs() > 0.3 || (w - m[11]).abs() > 1e-5 {
+        return 0.0;
+    }
+    1.0 + w
+}
+
+/// Write `want` ("size - 1") into the w slots of every matrix that looks like the ped's own
+/// (same place, a matching size pair). False when nothing could be written.
+fn size_set(ped: usize, want: f32) -> bool {
+    let Some(pm) = mat16(ped + 0x40) else { return false };
+    let oa = mem::u64(ped + 0x28).unwrap_or(0) as usize;
+    let ob = mem::u64(ped + 0x38).unwrap_or(0) as usize;
+    let mats = [
+        ped + 0x40,
+        if oa > 0x1_0000 { oa + 0x160 } else { 0 },
+        if oa > 0x1_0000 { oa + 0x1E0 } else { 0 },
+        if ob > 0x1_0000 { ob + 0x50 } else { 0 },
+    ];
+    let mut wrote = false;
+    for k in 0..4 {
+        let mat = mats[k];
+        if mat == 0 {
+            continue;
+        }
+        let Some(m) = mat16(mat) else { continue };        let (w1, w2) = (m[7], m[11]);
+        if !w1.is_finite() || !w2.is_finite() || w1.abs() > 0.3 || w2.abs() > 0.3 || (w1 - w2).abs() > 1e-5 {
+            continue;
+        }
+        // The same place in the world as the ped's own matrix: a cloth or hair matrix is not ours.
+        if (m[12] - pm[12]).abs() > 1.0 || (m[13] - pm[13]).abs() > 1.0 || (m[14] - pm[14]).abs() > 1.0 {
+            continue;
+        }
+        if (w1 - want).abs() < 1e-5 {
+            continue;
+        }
+        if mem::write_u32(mat + 0x1C, want.to_bits()) && mem::write_u32(mat + 0x2C, want.to_bits()) {
+            wrote = true;
+        }
+    }
+    wrote
+}
+
 /// Called from the worker once a second. Reads the played ped, keeps the character's own values
 /// as the base, writes the slimmer values, and restores them when the slider is 0 or the ped
 /// changes. Does nothing when the slider is 0 and nothing was written.
@@ -252,10 +363,12 @@ pub fn tick() {
     }
     let percent = slim();
     let thigh_pct = thigh();
+    let muscle_pct = muscle();
+    let height_pct = height();
     let ped = mem::u64(at(LOCAL_PED)).unwrap_or(0) as usize;
 
-    // With both sliders off and nothing to undo, don't even touch the game.
-    if percent == 0 && thigh_pct == 0 {
+    // With every slider at natural and nothing to undo, don't even touch the game.
+    if percent == 0 && thigh_pct == 0 && muscle_pct == 0 && height_pct == 100 {
         let has_written = state().lock().map_or(false, |s| !s.written.is_empty());
         if !has_written {
             return;
@@ -273,6 +386,7 @@ pub fn tick() {
     let ids_thigh = [THIGH.more, THIGH.less, BUTT.more, BUTT.less];
     let mut all_ids = ids.clone();
     all_ids.extend_from_slice(&ids_thigh);
+    all_ids.extend_from_slice(MUSCLE_CONTROLS);
     let now = controls(store, &all_ids);
     let Ok(mut st) = state().lock() else { return };
 
@@ -285,16 +399,16 @@ pub fn tick() {
             }
         }
         st.base.clear();
+        st.own = 0.0;
         st.ped = ped;
         crate::log(&format!(
-            "body shape: ped changed to 0x{:x} (slim {}%, thigh {}%)",
-            ped, percent, thigh_pct
+            "body shape: ped changed to 0x{:x} (slim {}%, thigh {}%, muscle {}%, height {}%)",
+            ped, percent, thigh_pct, muscle_pct, height_pct
         ));
     }
 
-    if percent == 0 && thigh_pct == 0 {
+    if percent == 0 && thigh_pct == 0 && muscle_pct == 0 {
         restore(store, &mut st);
-        return;
     }
 
     // Read the character's own values once, before anything of ours is written.
@@ -352,6 +466,46 @@ pub fn tick() {
                 st.written.insert(c.less, want_less);
             }
         }
+    }
+
+    // Muscle (Kerosene's muscle controls): one input each, increased from the character's own.
+    if muscle_pct > 0 {
+        let ms = muscle_pct as f32 / 100.0;
+        for id in MUSCLE_CONTROLS {
+            if !now.iter().any(|(i, _)| *i == *id) {
+                continue;
+            }
+            let b = st.base.get(id).copied().unwrap_or(0.0);
+            let want = (b + ms).clamp(CTL_MIN, CTL_MAX);
+            if st.written.get(id).map_or(true, |v| (*v - want).abs() > 1e-4) {
+                set_param(store, *id, want);
+                st.written.insert(*id, want);
+            }
+        }
+    }
+
+    // Height (Kerosene's "size"): the entity matrices' spare w slots, held every tick because
+    // the game puts its own back. Never below the character's own size, never above 1.25x.
+    // NOTE: without Kerosene's pose-hook "standing" fix, a body taller than her own stands on
+    // slightly bent knees — kept modest on purpose.
+    if height_pct != 100 {
+        if st.own <= 0.0 {
+            st.own = size_now(ped);
+            if st.own > 0.0 {
+                crate::log(&format!(
+                    "body shape: read her own size as {:.3} (height {}%)",
+                    st.own, height_pct
+                ));
+            }
+        }
+        if st.own > 0.0 {
+            let share = height_pct as f32 / 100.0;
+            let want = (st.own * share).clamp(st.own, st.own * 1.25);
+            size_set(ped, want - 1.0);
+        }
+    } else if st.own > 0.0 && (st.own - 1.0).abs() > 1e-4 {
+        // Back to natural: put her own size back (the game may have kept ours).
+        size_set(ped, st.own - 1.0);
     }
 }
 

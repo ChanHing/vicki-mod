@@ -132,8 +132,10 @@ enum Item {
     Places,
     Mod,
     Shape,
-    Skin,
+    Muscle,
     Thigh,
+    Height,
+    Skin,
     MenuKey,
 }
 
@@ -157,7 +159,7 @@ fn under(lead: usize) -> Vec<Item> {
 /// Vicki edition: only Vicki's outfit and wardrobe, swap places, the mod switch, and the key that
 /// opens the menu.
 fn items() -> Vec<Item> {
-    vec![Item::Outfit(0), Item::Wardrobe(0), Item::Shape, Item::Skin, Item::Thigh, Item::Places, Item::Mod, Item::MenuKey]
+    vec![Item::Outfit(0), Item::Wardrobe(0), Item::Shape, Item::Muscle, Item::Thigh, Item::Height, Item::Skin, Item::Places, Item::Mod, Item::MenuKey]
 }
 
 /// Where everything of the main screen is: each item's place, each card's, and the height.
@@ -176,8 +178,8 @@ fn layout() -> (Vec<(Item, RECT)>, Vec<RECT>, i32) {
         cards.push(RECT { left: CARD_X, top, right: CARD_X + CARD_W, bottom: *y });
         *y += 8;
     };
-    card(vec![(Item::Outfit(0), ROW_H), (Item::Wardrobe(0), ROW_H), (Item::Shape, ROW_H), (Item::Skin, ROW_H)], &mut y);
-    card(vec![(Item::Thigh, ROW_H), (Item::Places, ROW_H), (Item::Mod, ROW_H), (Item::MenuKey, ROW_H)], &mut y);
+    card(vec![(Item::Outfit(0), ROW_H), (Item::Wardrobe(0), ROW_H), (Item::Shape, ROW_H), (Item::Muscle, ROW_H)], &mut y);
+    card(vec![(Item::Thigh, ROW_H), (Item::Height, ROW_H), (Item::Skin, ROW_H), (Item::Places, ROW_H), (Item::Mod, ROW_H), (Item::MenuKey, ROW_H)], &mut y);
     (places, cards, y + FOOT_H)
 }
 
@@ -248,8 +250,10 @@ fn item_text(item: Item) -> (&'static str, String) {
         Item::Places => ("Swap places", on_off(settings::swap_places())),
         Item::Mod => ("Mod", on_off(!settings::restore())),
         Item::Shape => ("Body shape", format!("{}% slim", settings::slim())),
-        Item::Skin => ("Skin", settings::skin_mode_word(settings::skin_mode()).to_string()),
+        Item::Muscle => ("Muscle", format!("{}%", settings::muscle())),
         Item::Thigh => ("Thigh", format!("{}% slim", settings::thigh())),
+        Item::Height => ("Height", format!("{}%", settings::height())),
+        Item::Skin => ("Skin", settings::skin_mode_word(settings::skin_mode()).to_string()),
         Item::MenuKey => ("Menu key", if capturing() { "Press a key...".into() } else { settings::menu_key_name() }),
     }
 }
@@ -300,11 +304,25 @@ fn item_help(item: Item) -> String {
             3 => format!("Drop the tattoo keys from the ini ({} set)", settings::tattoo_keys_text().split(',').filter(|s| !s.is_empty()).count()),
             _ => "Log Vicki's skin layers to vicki-mod.log (run once, then send it)".into(),
         },
+        Item::Muscle => {
+            if settings::muscle() == 0 {
+                "More muscle via the game's own muscle controls; 0% is natural".into()
+            } else {
+                format!("More muscle via the game's own controls (Kerosene's table); independent of Body Shape. {}%", settings::muscle())
+            }
+        }
         Item::Thigh => {
             if settings::thigh() == 0 {
                 "Slimmer thighs only, using the game's own body controls; 0% is natural".into()
             } else {
                 format!("Slimmer thighs via the game's own body controls; independent of Body Shape. {}%", settings::thigh())
+            }
+        }
+        Item::Height => {
+            if settings::height() == 100 {
+                "Her own height, via the game's own entity matrices (Kerosene's size); 100% is natural".into()
+            } else {
+                format!("Taller as a percent of her own height via the game's own size slots (never below 100%); taller bodies stand on slightly bent knees. {}%", settings::height())
             }
         }
         Item::MenuKey => {
@@ -384,6 +402,30 @@ fn change(item: Item, step: i32) {
             };
             settings::set_thigh(next);
             crate::log(&format!("menu: thigh slim {}%", next));
+        }
+        Item::Muscle => {
+            // 0 off, then 1% steps up to 20%, then back to 0.
+            let cur = settings::muscle();
+            let next = if cur == 0 && step > 0 {
+                1
+            } else {
+                (cur + step).clamp(0, 20)
+            };
+            settings::set_muscle(next);
+            crate::log(&format!("menu: muscle {}%", next));
+        }
+        Item::Height => {
+            // 100 natural, 1% steps up to 125, then back to 100.
+            let cur = settings::height();
+            let next = if cur == 100 && step > 0 {
+                101
+            } else if cur == 125 && step > 0 {
+                100
+            } else {
+                (cur + step).clamp(100, 125)
+            };
+            settings::set_height(next);
+            crate::log(&format!("menu: height {}%", next));
         }
         Item::Skin => {
             // off -> diagnose -> mandy -> filter -> off (both directions wrap).

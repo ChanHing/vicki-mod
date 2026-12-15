@@ -1,4 +1,4 @@
-Vicki Mod 0.9.13 (alpha 5.1 + optimizations)
+Vicki Mod 0.9.14 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -37,13 +37,13 @@ Based on the upstream Alpha 5.1, with optimizations on top:
       On by default (story_garments = on in vicki-mod.ini).
 
   Height and body shape
-      Vicki keeps her native height. The 0.9.1 body-scale experiment is gone:
-      its actor-root anchor is a global scale that also grows scene characters
-      and breaks cutscenes. NEW in 0.9.5: an optional Body shape slider (F5)
-      makes her slimmer through the game's OWN body controls — no scale and no
-      skeleton hook, so height and face stay as they are. Default 13% (a modest
-      slim). NEW in 0.9.8: a separate Thigh slider (F5 > Thigh, default 17%)
-      slims her thighs and butt more than the rest of her, independently.
+  Height and body shape
+      The 0.9.1 global body-scale experiment is gone: its actor-root anchor is
+      a global scale that also grows scene characters and breaks cutscenes.
+      NEW in 0.9.14: an optional Height slider (F5) makes her taller through
+      the game's own entity-matrix size slots (the spare w slots of "size - 1"),
+      never below her own height, capped at 125%. Note: without Kerosene's
+      standing fix a taller body stands on slightly bent knees.
       Experimental: test a seated cutscene before relying on it. Ported from
       Kerosene's Body Shape (GPL-3.0-or-later); see docs/body-shape-research.md.
       0.9.7 fixed the slider direction (it was making her fatter, not slimmer).

@@ -9,11 +9,13 @@
 //! a result buffer. Our hook can filter the request (drop tattoo keys) so the native collector
 //! never gathers them — the tattoo simply never appears.
 //!
-//! Three independent modes, set from the F5 menu / ini (`skin = ...`):
+//! Four independent modes, set from the F5 menu / ini (`skin = ...`):
 //!   0 off       - hooks are placed (harmless) but change nothing.
 //!   1 diagnose  - log each distinct (model, layer keys) and (decal tags) once.
 //!   2 mandy     - route A: swap in Mandy's nine tattoo-free skin layers.
 //!   3 filter    - route B: drop the layers/keys listed in `tattoo_keys` from the ini.
+//!   4 auto      - discover Vicki's decal keys on the fly, write them to `tattoo_keys` in the
+//!                 ini, and filter with them: no hand-collected hashes needed.
 //!
 //! Default is diagnose: a first run writes the data needed to finish route B precisely.
 
@@ -95,6 +97,16 @@ static APPLIED_A: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 static APPLIED_B: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static APPLIED_DECALS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Mode 4 ("auto"): every decal key seen on Vicki's peds, for discovery. Written to
+/// `tattoo_keys` in the ini (see `settings::save_tattoo_keys`) and used as the filter, so a
+/// first run needs no hand-collected hashes.
+static DISCOVERED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// Whether the "auto discovered N keys" line was said for the current set (re-said when the
+/// count changes, so a growing set is still visible in the log).
+static DISCOVER_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Said once when the decoration hook never identified Vicki, so auto cannot discover.
+static DISCOVER_WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn announced(flag: &std::sync::atomic::AtomicBool, line: &str) {
     if !flag.swap(true, Relaxed) {
         crate::log(line);
@@ -102,7 +114,7 @@ fn announced(flag: &std::sync::atomic::AtomicBool, line: &str) {
 }
 
 pub fn set_mode(mode: u8) {
-    MODE.store(mode.clamp(0, 3), Relaxed);
+    MODE.store(mode.clamp(0, 4), Relaxed);
 }
 
 pub fn set_tattoo_keys(keys: Vec<u32>) {
@@ -323,7 +335,7 @@ unsafe extern "C" fn compose_entered(regs: *mut Regs) {
         return;
     }
 
-    if mode == 3 {
+    if mode == 3 || mode == 4 {
         let banned = TATTOO.lock().map(|t| t.clone()).unwrap_or_default();
         if banned.is_empty() {
             return;
@@ -353,7 +365,11 @@ unsafe extern "C" fn compose_entered(regs: *mut Regs) {
     }
 
     // mode == 1: diagnose. Record each distinct set once; both the "sets" overlays and the
-    // "native" layers matter, because a tattoo can live in either.
+    // "native" layers matter, because a tattoo can live in either. Mode 4 (auto) skips this:
+    // its discovery is decal-based, and the compose log would only add noise.
+    if mode != 1 {
+        return;
+    }
     let mut a = [0u32; 256];
     let mut b = [0u32; 256];
     let sa = keys(sets, &mut a);
@@ -496,12 +512,45 @@ unsafe extern "C" fn decals_entered(regs: *mut Regs) {
         return;
     }
 
-    if mode == 3 {
+    if mode == 4 {
+        // Auto: discover Vicki's decal keys and filter with them. Only keys from calls the
+        // decoration hook tagged as Vicki's are collected — an NPC's decals must not end up in
+        // the filter. If the hook never ran (or never matched her ped), fall back to plain
+        // filter behaviour with whatever the ini holds, and say so once.
+        if watching && is_vicki {
+            let grew = DISCOVERED.lock().map(|mut d| {
+                let before = d.len();
+                for &key in src {
+                    if !d.contains(&key) {
+                        d.push(key);
+                    }
+                }
+                d.len() != before
+            }).unwrap_or(false);
+            if grew {
+                let d = DISCOVERED.lock().map(|d| d.clone()).unwrap_or_default();
+                if !d.is_empty() {
+                    crate::settings::save_tattoo_keys(&d);
+                    set_tattoo_keys(d.clone());
+                    let count = d.len();
+                    if DISCOVER_COUNT.swap(count, Relaxed) != count {
+                        crate::log(&format!(
+                            "skin: auto discovered {count} decal key(s) on Vicki, written to tattoo_keys in the ini; skin=filter drops them now"
+                        ));
+                    }
+                }
+            }
+        } else if !watching && !DISCOVER_WARNED.swap(true, Relaxed) {
+            crate::log("skin: auto: the decoration hook never identified Vicki, so no keys were discovered; filter falls back to the ini's tattoo_keys");
+        }
+    }
+
+    if mode == 3 || mode == 4 {
         // Filter: only drop tattoo keys from Vicki's decals (not NPCs'). If the decoration hook
         // has never run we cannot tell whose decals these are; the keys are specific enough that
         // an NPC almost never shares one, so the route still works on every ped rather than
         // silently doing nothing (reported 2026-12-15: "all tattoo routes do nothing").
-        if watching && !is_vicki {
+        if watching && !is_vicki && mode == 3 {
             return;
         }
         let banned = TATTOO.lock().map(|t| t.clone()).unwrap_or_default();

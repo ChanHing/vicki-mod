@@ -155,7 +155,30 @@ function Build-Report {
         $compList.Add(('{0} x{1}' -f [string]$e.Key, [int]$e.Value))
     }
 
-    $report = New-Object System.Collections.Generic.List[string]
+    # Auto summary: PASS/FAIL/WARN so a report can be judged before it is sent.
+$sumHooks = 0; $sumBad = 0; $sumSkinOk = 0; $sumSkinBad = 0; $sumMerge = 0; $sumMergeSkip = 0
+$sumKind1 = 0; $sumAuto = 0; $sumFrame = $false; $sumPreload = $false
+$sumLow = New-Object System.Collections.Generic.List[string]
+$nAll = [Math]::Min($orig.Count, $plain.Count)
+for ($i = 0; $i -lt $nAll; $i++) {
+    $l = [string]$plain[$i]
+    if ($l -match '(\d+) hooks placed') { $sumHooks = [Math]::Max($sumHooks, [int]$Matches[1]) }
+    if ($l -match 'NOT placed|NOT found|the hooks were NOT placed|stays off|fault') { $sumBad++ }
+    if ($l -match '^skin: .* hook placed') { $sumSkinOk++ }
+    if ($l -match '^skin: .* NOT placed') { $sumSkinBad++ }
+    if ($l -match 'auto discovered') { $sumAuto++ }
+    if ($l -match 'merging its garments onto|garments kept') { $sumMerge++ }
+    if ($l -match 'not merged in this build|would merge') { $sumMergeSkip++ }
+    if ($l -match 'is left to the game') { $sumKind1++ }
+    if ($l -match 'the every-frame hook runs') { $sumFrame = $true }
+    if ($l -match 'pre-loaded') { $sumPreload = $true }
+    if ($l -match '^metaped: ped=(0x[0-9A-Fa-f]+) comps=(\d+)') {
+        if ([int]$Matches[2] -lt 10 -and $sumLow.Count -lt 12) { $sumLow.Add(('{0} comps={1}' -f $Matches[1], $Matches[2])) }
+    }
+}
+$sumVerdict = 'PASS'
+if ($sumBad -gt 0 -or $sumSkinBad -gt 0 -or $sumHooks -eq 0) { $sumVerdict = 'FAIL' }
+$report = New-Object System.Collections.Generic.List[string]
     $report.Add('Vicki Mod log report - generated ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
     $report.Add('Log: ' + $LogPath)
     $report.Add('Lines: ' + $orig.Count)
@@ -189,8 +212,22 @@ function Build-Report {
     if ($settings.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $settings }
     $report.Add('')
 
-    $report.Add('== menu ==')
-    if ($menu.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $menu }
+    $report.Add('== menu ==')
+    if ($menu.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $menu }
+    $report.Add('')
+
+
+    $report.Add('== auto summary ==')
+    $report.Add('hooks: ' + $(if ($sumHooks -gt 0) { "$sumHooks placed" } else { 'NOT FOUND' }) + $(if ($sumBad -gt 0) { "  <-- $sumBad problem line(s)" } else { '' }))
+    $report.Add('skin hooks: ' + $(if ($sumSkinBad -eq 0) { "OK ($sumSkinOk placed)" } else { "FAIL ($sumSkinBad NOT placed)" }))
+    $report.Add('every-frame hook: ' + $(if ($sumFrame) { 'running' } else { 'NOT seen' }) + '; preload: ' + $(if ($sumPreload) { 'OK' } else { 'NOT seen' }))
+    $report.Add('wardrobe merge: ' + $(if ($sumMerge -gt 0) { "TRIGGERED ($sumMerge line(s))" } elseif ($sumMergeSkip -gt 0) { "skipped ($sumMergeSkip line(s); expected when the outfit came via the build path)" } else { 'not triggered this session' }) + '; kind-1 pieces passed through: ' + $sumKind1)
+    if ($sumAuto -gt 0) { $report.Add('tattoo auto-discovery: ' + $sumAuto + ' discover line(s)') }
+    if ($sumLow.Count -gt 0) {
+        $report.Add('LOW COMPONENT COUNT (possible transparency): ' + ($sumLow.ToArray() -join '; '))
+        $sumVerdict = 'WARN'
+    }
+    $report.Add('verdict: ' + $sumVerdict)
     $report.Add('')
 
     return ($report -join "`r`n")

@@ -55,7 +55,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.0 (alpha 5.1 + A3 + preload + configurable menu key + 3-state wardrobe + skin routes + ini hot reload + MetaPed diagnose + Kerosene wardrobe merge)";
+const VERSION: &str = "Vicki Mod 0.10.1 (alpha 5.1 + A3 + preload + configurable menu key + 3-state wardrobe + skin routes + tattoo auto-discovery + auto log summary + Kerosene wardrobe merge)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;

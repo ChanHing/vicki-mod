@@ -1,4 +1,4 @@
-Vicki Mod 0.10.0 (alpha 5.1 + optimizations)
+Vicki Mod 0.10.1 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -164,7 +164,15 @@ VODKA (vodka.exe + launcher):
      the mods folder (beside the DLL).
   Quick install: drag your VODKA folder (the one with vodka.exe) onto
   Install for VODKA.cmd in this package; or follow the steps above by hand.
-  Coexists with Kerosene: both can be installed together. Since 0.10.0 the
+  Coexists with Kerosene: both can be installed together.  Tattoo auto-discovery (NEW in 0.10.1): set Skin to "auto" in F5 (or skin=auto in the ini).
+      The mod finds Vicki's tattoo keys by itself, writes them to tattoo_keys in the ini, and
+      drops them — no hand-collected hashes needed. The decoration hook must identify her
+      for this (skin=diagnose first if it never has).
+  Auto log summary (NEW in 0.10.1): extract-log.bat/ps1 now ends with an == auto summary ==
+      section that says whether the hooks were placed, the transparency check, whether the
+      wardrobe merge triggered, and a PASS/FAIL/WARN verdict, so a report can be judged before
+      it is sent.
+ Since 0.10.0 the
   outfit hooks are back and Kerosene's clothing changes are merged onto Vicki
   (see the 0.10.0 section above); the MetaPed log is read-only.
 

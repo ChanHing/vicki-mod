@@ -391,13 +391,14 @@ pub fn skin_mode_word(mode: u8) -> &'static str {
         0 => "off",
         2 => "mandy",
         3 => "filter",
+        4 => "auto",
         _ => "diagnose",
     }
 }
 
 pub fn set_skin_mode(mode: u8) {
     let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
-    let m = mode.clamp(0, 3);
+    let m = mode.clamp(0, 4);
     SKIN_MODE.store(m, Relaxed);
     crate::skin::set_mode(m);
     save();
@@ -408,6 +409,44 @@ pub fn tattoo_keys_text() -> String {
         .lock()
         .map(|v| v.iter().map(|k| format!("{k:08x}")).collect::<Vec<_>>().join(","))
         .unwrap_or_default()
+}
+
+/// Writes the discovered decal keys into the ini's `tattoo_keys` line (mode 4 "auto" in
+/// `skin.rs`), keeping every other line as it is. Written through a temp file + rename so a
+/// concurrent read (the hot reload) never sees a half-written file.
+pub fn save_tattoo_keys(keys: &[u32]) {
+    let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let path = match file() {
+        Some(p) => p,
+        None => return,
+    };
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let line = format!(
+        "tattoo_keys = {}",
+        keys.iter().map(|k| format!("{k:08x}")).collect::<Vec<_>>().join(",")
+    );
+    let mut out: Vec<String> = Vec::new();
+    let mut replaced = false;
+    for l in text.lines() {
+        let key = l.split('=').next().map(|k| k.trim().to_ascii_lowercase()).unwrap_or_default();
+        if key == "tattoo_keys" {
+            if !replaced {
+                out.push(line.clone());
+                replaced = true;
+            }
+        } else {
+            out.push(l.to_string());
+        }
+    }
+    if !replaced {
+        out.push(line);
+    }
+    let joined = out.join("\r\n") + "\r\n";
+    let tmp = path.with_extension("ini.tmp");
+    if std::fs::write(&tmp, joined).is_err() {
+        return;
+    }
+    let _ = std::fs::rename(&tmp, &path);
 }
 
 pub fn skin_model_text() -> String {
@@ -436,8 +475,8 @@ const HEAD: &str = "\
 ; lucia_was_swapped, jason_was_swapped: kept by the mod (yes once that lead has played as someone else: only then is their own look given back).
 ; story_garments: on (default), with the wardrobe on, Vicki wears the prison outfit in the opening on her own face, hair and body; off, her own look there as before.
 ; story_garments_files: leave off (a test switch).
-; skin: diagnose (default, logs the skin overlay keys and the ped's MetaPed components to vicki-mod.log), off, mandy (Mandy's nine tattoo-free skin layers, Vicki's face/body kept), or filter (drop the layers in tattoo_keys). Two routes to remove tattoos while she stays Vicki; set from F5.
-; tattoo_keys: comma-separated 8-digit hex overlay keys to drop when skin=filter. Leave empty until the diagnose log shows which keys are the tattoos.
+; skin: diagnose (default, logs the skin overlay keys and the ped's MetaPed components to vicki-mod.log), off, mandy (Mandy's nine tattoo-free skin layers, Vicki's face/body kept), filter (drop the layers in tattoo_keys), or auto (finds Vicki's tattoo keys by itself, writes them to tattoo_keys below, and drops them: no hand-collected hashes needed; the decoration hook must identify her for that). Set from F5.
+; tattoo_keys: comma-separated 8-digit hex overlay keys to drop when skin=filter or skin=auto. With skin=auto the mod writes this line itself; hand-set keys are kept when you switch to filter.
 ; skin_model: 16-digit hex composer model hash a route is limited to (0 = all characters). Set from the model= field in the diagnose log so other characters are untouched.
 ";
 
@@ -549,6 +588,7 @@ pub fn reload() -> Option<String> {
                     "off" | "0" => 0,
                     "mandy" => 2,
                     "filter" => 3,
+                    "auto" => 4,
                     _ => 1, // diagnose
                 };
                 SKIN_MODE.store(m, Relaxed);

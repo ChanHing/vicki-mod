@@ -287,6 +287,7 @@ fn item_help(item: Item) -> String {
             0 => "Skin untouched".into(),
             2 => "Mandy's nine tattoo-free layers; Vicki's face and body stay".into(),
             3 => format!("Drop the tattoo keys from the ini ({} set)", settings::tattoo_keys_text().split(',').filter(|s| !s.is_empty()).count()),
+            4 => "Auto: finds Vicki's tattoo keys, writes them to the ini and drops them".into(),
             _ => "Log Vicki's skin layers to vicki-mod.log (run once, then send it)".into(),
         },
         Item::MenuKey => {
@@ -346,9 +347,9 @@ fn change(item: Item, step: i32) {
             crate::log(&format!("menu: mod {}", if settings::restore() { "OFF" } else { "ON" }));
         }
         Item::Skin => {
-            // off -> diagnose -> mandy -> filter -> off (both directions wrap).
+            // off -> diagnose -> auto -> mandy -> filter -> off (both directions wrap).
             let cur = settings::skin_mode() as i32;
-            let next = (cur + if step > 0 { 1 } else { 3 }).rem_euclid(4) as u8;
+            let next = (cur + if step > 0 { 1 } else { 4 }).rem_euclid(5) as u8;
             settings::set_skin_mode(next);
             crate::log(&format!("menu: skin {}", settings::skin_mode_word(next)));
         }

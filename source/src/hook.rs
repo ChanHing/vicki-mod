@@ -167,7 +167,6 @@ pub struct Patch {
 /// The patch that redirects the `call target` at `site` to a thunk running `before`. With
 /// `skippable`, `before` may leave the call out: it sets `Regs::rax` to 0 for the call to be made,
 /// or to the value the caller is to see in its place.
-#[allow(dead_code)] // Only the wardrobe hooks use it, and those are off since 0.9.9.
 pub fn redirect_call(site: usize, target: usize, before: Before, skippable: bool, what: &'static str) -> Result<Patch, String> {
     let mut found = [0u8; 5];
     if !crate::mem::bytes(site, &mut found) || !is_call_to(&found, site, target) {
@@ -203,7 +202,6 @@ pub fn hook_entry(entry: usize, prologue: &[u8], before: Before, what: &'static 
 /// into them past the first). `before` sees the registers as they are there; the address of
 /// `Regs::ret` is the stack pointer at the place (`ret` itself is the word standing there, not
 /// a return address).
-#[allow(dead_code)] // Only the wardrobe hooks use it, and those are off since 0.9.9.
 pub fn hook_mid(place: usize, bytes: &[u8], before: Before, what: &'static str) -> Result<Patch, String> {    let mut found = vec![0u8; bytes.len()];
     if bytes.len() < 5 || !crate::mem::bytes(place, &mut found) || found != bytes {
         return Err(format!("{what}: bytes at {place:#x} are {found:02x?}, expected {bytes:02x?}"));

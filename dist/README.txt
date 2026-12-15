@@ -1,4 +1,4 @@
-Vicki Mod 0.9.16 (alpha 5.1 + optimizations)
+Vicki Mod 0.10.0 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -6,6 +6,23 @@ hair and outfits, with Lucia's moves, voice, phone, missions and cutscenes
 unchanged. Jason stays himself.
 
 Based on the upstream Alpha 5.1, with optimizations on top:
+
+  Kerosene wardrobe compatibility + transparency fix (NEW in 0.10.0, direction A+D)
+      0.9.9 switched all outfit hooks off to avoid fighting Kerosene, which left
+      a save with a damaged look showing an invisible character (clothes and
+      weapon only). 0.10.0 goes back to the 0.9.8 outfit hooks and makes
+      Kerosene's clothing changes apply to Vicki:
+        - The 0.9.8 dress / build / repeat filter / session / every frame hooks
+          are back (with the 0.9.6 skin hooks); a damaged/bodiless look is
+          replaced or healed by Vicki's full look, fixing the transparency.
+        - With Wardrobe = Auto (default), an outfit with Lucia's own body from
+          Kerosene's Wardrobe / Clothing, the game's wardrobe, shops or story
+          costumes is no longer replaced as a whole: its garment pieces are
+          merged onto Vicki's base skin (Vicki's face, body, freckles, skin
+          layers and hair stay).
+        - Body shape, height and muscle stay with Kerosene's Body Shape. Do NOT
+          pick Vicki in Kerosene's Wear Their Look or Model Changer while using
+          this mod (both would fight over Lucia's look).
 
   Pre-load (performance)
       Alpha 5.1 loaded a look's files from disk on every outfit switch (in the
@@ -145,8 +162,11 @@ VODKA (vodka.exe + launcher):
      applies the change on the next launch.
   4. Start the game as usual. vicki-mod.ini and vicki-mod.log are written in
      the mods folder (beside the DLL).
-  Coexists with Kerosene: both can be installed together. Our wardrobe hooks
-  are off since 0.9.9 and the 0.9.13 MetaPed log is read-only.
+  Quick install: drag your VODKA folder (the one with vodka.exe) onto
+  Install for VODKA.cmd in this package; or follow the steps above by hand.
+  Coexists with Kerosene: both can be installed together. Since 0.10.0 the
+  outfit hooks are back and Kerosene's clothing changes are merged onto Vicki
+  (see the 0.10.0 section above); the MetaPed log is read-only.
 
 Updating from alpha 4.x: replace the old file. Your old vicky-swap.ini is not
 read any more; the settings file is vicki-mod.ini.
@@ -157,8 +177,11 @@ HOW TO USE
 1. Start the game and load your save. Vicki is there at once.
 2. Save the game, then load that save once. The game's wardrobe only fully
    works on her after one load.
-3. Dress her, one of two ways:
-   - Wardrobe On (F5): use the in-game wardrobe and shops as usual.
+3. Dress her, one of three ways:
+   - Wardrobe Auto (F5, the default): use the in-game wardrobe and shops as usual.
+   - Kerosene: with Wardrobe on Auto (default), use Kerosene's Wardrobe to pick
+     clothes or hairstyles for Lucia as usual; they are merged onto Vicki. Do not
+     enable Kerosene's Wear Their Look for Vicki.
    - Outfit (F5): one of Vicki's own outfits. Wardrobe then switches itself off.
 4. To keep an outfit, save it at the in-game wardrobe, then save the game.
 
@@ -170,8 +193,8 @@ Left/Right change it, F5 closes it. To use a key of your own, the "Menu key"
 row at the bottom.
 
   Outfit      Vicki's own outfits (switching is instant with this build).
-  Wardrobe    Off / Auto / On (arrow keys cycle). Auto (default): the wardrobe
-              and shops dress her and story costumes are merged onto her;
+  Wardrobe    Off / Auto / On (arrow keys cycle). Auto (default): the wardrobe,
+              shops and Kerosene dress her and outfits are merged onto her;
               Off: she stays in the outfit above; On: raw pass-through (Lucia
               returns in cutscenes).
   Skin        off / diagnose / mandy / filter (arrow keys cycle). diagnose

@@ -115,9 +115,9 @@ pub fn set_only_model(model: u64) {
     ONLY_MODEL.store(model, Relaxed);
 }
 
-/// Whether the bytes at the skin composer's entry are as this game build has them. The wardrobe
-/// hooks are off since 0.9.9 (Kerosene), so this is what `wears::install` waits for now; the
-/// decal and decoration hooks are tried in `install` and only logged when they do not match.
+/// Whether the bytes at the skin composer's entry are as this game build has them. The dress
+/// hooks' own bytes are checked in `wears::code_ready`; the decal and decoration hooks are
+/// tried in `install` and only logged when they do not match.
 pub fn code_ready(base: usize) -> bool {
     let mut b = vec![0u8; COMPOSE_SKIN_PROLOGUE.len()];
     crate::mem::bytes(base + COMPOSE_SKIN, &mut b) && b == COMPOSE_SKIN_PROLOGUE

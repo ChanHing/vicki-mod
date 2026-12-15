@@ -1,10 +1,25 @@
-Vicki Mod 0.9.16 使用说明（中文）
+Vicki Mod 0.10.0 使用说明（中文）
 ================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，
 Lucia 的动作、语音、手机、剧情和过场动画保持不变。Jason 保持原样。
 
 本版本基于上游 Alpha 5.1，另含以下优化：
+
+  Kerosene 服装更换兼容 + 透明修复（0.10.0 新增，方向 A+D）
+      0.9.9 曾为避开 Kerosene 冲突关闭全部换装 hook，导致载入带损坏 look
+      的存档时人物透明（只剩衣服/武器）。0.10.0 回到 0.9.8 的换装 hook 并
+      让 Kerosene 的换装结果能落到 Vicki 身上：
+        - 恢复 0.9.8 的 dress / build / repeat filter / session / every frame
+          hook，并保留 0.9.6 起的皮肤钩子；损坏 look 会被 Vicki 完整 look
+          替换/兜底，透明问题随之修复。
+        - 衣帽间为“自动”（默认）时，Kerosene 的 Wardrobe / Clothing、游戏
+          衣帽间、商店、剧情服装送来的带 Lucia 身体部件的整套服装，不再整锅
+          替换成固定 look，而是把其中的服装部件合并到 Vicki 的 base skin 上
+          （保留 Vicki 的脸、身体、雀斑、皮肤层和头发）。
+        - 体型/身高/肌肉归 Kerosene 的 Body Shape；不要在 Kerosene 的
+          Wear Their Look 或 Model Changer 里再选 Vicki（会和本 mod 争
+          Lucia 的外观）。
 
   预加载（性能）
       Alpha 5.1 每次切换服装都在游戏主线程从磁盘读取外观文件（卡顿）。
@@ -132,8 +147,11 @@ VODKA（vodka.exe 启动器）：
      开关 mod 之前请先关闭游戏（启动器在下一次启动时应用改动）。
   4. 照常启动游戏。vicki-mod.ini 和 vicki-mod.log 会生成在 mods 文件夹里
      （DLL 旁边）。
-  与 Kerosene 共存：两者可以同时装。我们已关闭自己的换装 hook，0.9.13 的
-  MetaPed 诊断只读不写，不会和 Kerosene 的换装冲突。
+  最快安装：把 VODKA 文件夹（里面有 vodka.exe）拖到压缩包里的
+  Install for VODKA.cmd 上，它会自动复制到 mods 文件夹；也可以按上面手动装。
+  与 Kerosene 共存：两者可以同时装。0.10.0 恢复了换装 hook，并把 Kerosene
+  的换装结果合并到 Vicki 身上（见开头“Kerosene 服装更换兼容”）；MetaPed
+  诊断只读不写。
 
 从 alpha 4.x 升级：替换旧文件即可。旧的 vicky-swap.ini 不再读取，
 配置文件现在是 vicki-mod.ini。
@@ -143,8 +161,11 @@ VODKA（vodka.exe 启动器）：
 
 1. 启动游戏并载入存档。Vicki 立即出现。
 2. 存档，然后再载入一次存档。游戏的衣帽间只有在一次载入后才完全生效。
-3. 给她换装，两种方式任选：
+3. 给她换装，三种方式任选：
    - 衣帽间（F5）设为"自动"（默认）：照常用游戏内的衣帽间和商店，剧情换装也会合并。
+   - Kerosene：衣帽间设为"自动"（默认），在 Kerosene 的 Wardrobe 里正常给
+     Lucia 选衣服 / 换发型，选中的衣服会合并到 Vicki 身上。不要在 Kerosene 里
+     开 Wear Their Look 选 Vicki。
    - 服装（F5）：选一套 Vicki 的自带服装。选它时衣帽间会切到"关"；
      之后想让剧情换装生效，记得把衣帽间切回"自动"。
 4. 想保留某套服装：在游戏衣帽间里保存，然后存档。
@@ -156,8 +177,9 @@ F5 打开菜单（Xbox 手柄：RB + 右十字键）。上下选行，左右或�
 想换一个键：菜单最下面的"菜单键"一行。
 
   服装      Vicki 的自带服装（本版本切换瞬时完成）。
-  衣帽间    关 / 自动 / 开（左右键循环）。自动（默认）：衣帽间和商店给她换装，
-            剧情服装合并到她身上；关：保持上面的服装；开：原样放行，过场变回原版 Lucia。
+  衣帽间    关 / 自动 / 开（左右键循环）。自动（默认）：衣帽间、商店和 Kerosene
+            换装给她换衣服，剧情服装合并到她身上；关：保持上面的服装；开：原样
+            放行，过场变回原版 Lucia。
   皮肤      关 / 诊断 / mandy / filter（左右键循环）。诊断（默认）记录皮肤层；
             mandy 和 filter 是两种去掉纹身、但保持她是 Vicki 的方法。详见 docs/skin-routes.md。
   互换位置  开：过场动画里真 Vicki 显示为 Lucia，避免角色重复。

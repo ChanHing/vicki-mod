@@ -127,6 +127,16 @@ function Build-Report {
     $settings = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^settings:' -Cap 10)
     $menu     = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^menu:' -Cap 15)
 
+    # 0.10.0: outfit / wardrobe-merge lines (Kerosene Wardrobe, game wardrobe, story outfits).
+    $outfitAll = New-Object System.Collections.Generic.List[string]
+    $n2 = [Math]::Min($orig.Count, $plain.Count)
+    for ($i = 0; $i -lt $n2; $i++) {
+        if ($plain[$i] -match 'story garments:|wears:|^finish:|pieces of look|hooks placed|every-frame hook runs') { $outfitAll.Add([string]$orig[$i]) }
+    }
+    $outfit = New-Object System.Collections.Generic.List[string]
+    $startO = [Math]::Max(0, $outfitAll.Count - 100)
+    for ($i = $startO; $i -lt $outfitAll.Count; $i++) { $outfit.Add([string]$outfitAll[$i]) }
+
     # Unique cat:item pairs across every metaped line, with how often each was seen.
     $counts = @{}
     for ($i = 0; $i -lt $plain.Count; $i++) {
@@ -153,6 +163,10 @@ function Build-Report {
 
     $report.Add('== startup / hooks / settings ==')
     if ($startup.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $startup }
+    $report.Add('')
+
+    $report.Add('== outfit / wardrobe merge (last 100 lines) ==')
+    if ($outfit.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report ([string[]]$outfit.ToArray()) }
     $report.Add('')
 
     $report.Add('== metaped (unique ped lines) ==')

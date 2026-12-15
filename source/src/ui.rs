@@ -119,8 +119,8 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// What can be chosen on the main screen. A lead who is themselves has only "plays as".
-/// `Plays` / `Body` / `Moves` belong to the wardrobe-era menu, off since 0.9.9; kept so the
-/// per-lead card can be brought back with the wardrobe hooks.
+/// `Plays` / `Body` / `Moves` belong to the wardrobe-era menu; kept so the per-lead card can
+/// be brought back.
 #[derive(Clone, Copy, PartialEq)]
 #[allow(dead_code)]
 enum Item {
@@ -260,7 +260,7 @@ fn item_help(item: Item) -> String {
         },
         Item::Wardrobe(lead) => match settings::wardrobe(lead) {
             Wardrobe::Off => format!("{} stays in the outfit above", short_name(lead)),
-            Wardrobe::Auto => format!("Wardrobe and shops dress {}; story outfits merged onto her", short_name(lead)),
+            Wardrobe::Auto => format!("Wardrobe, shops and Kerosene dress {}; outfits merged onto her", short_name(lead)),
             Wardrobe::On => format!("Every game outfit goes on as-is; cutscenes show the original Lucia"),
         },
         Item::Body(lead) => {

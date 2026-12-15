@@ -24,12 +24,11 @@ mod roster;
 mod settings;
 mod skin;
 mod ui;
-// The wardrobe hooks are turned off on purpose (0.9.9): Kerosene's MetaPed dress path and ours
-// fight over the same look, so `wears::install` places no patch. The code is kept, and kept
-// compiled, so the hooks can be switched back on; its warnings are only noise while it is off.
+// 0.10.0: the 0.9.8 dress hooks are back. Kerosene's Wardrobe calls the game's own dress
+// path; the hooks let its composed outfits through and `worn_under` merges their garments
+// onto Vicki's base skin (direction A), so Kerosene's clothing changes apply to Vicki.
 #[allow(dead_code)]
 mod watch;
-#[allow(dead_code)]
 mod wears;
 
 use std::ffi::c_void;
@@ -56,7 +55,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.9.16 (alpha 5.1 + A3 + preload + configurable menu key + 3-state wardrobe + skin routes + ini hot reload + MetaPed diagnose)";
+const VERSION: &str = "Vicki Mod 0.10.0 (alpha 5.1 + A3 + preload + configurable menu key + 3-state wardrobe + skin routes + ini hot reload + MetaPed diagnose + Kerosene wardrobe merge)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;

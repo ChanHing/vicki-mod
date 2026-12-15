@@ -114,7 +114,7 @@ static BODY: [AtomicBool; LEADS] = [AtomicBool::new(false), AtomicBool::new(fals
 /// made while playing as them (the user, 2026-12-07). Left out of the release until what a
 /// playable lead's model carries can be given to the other model. The file's lines are still
 /// read and kept, so turning this on brings a setting back as it was.
-#[allow(dead_code)] // Read by the wardrobe code only, which is off since 0.9.9.
+#[allow(dead_code)] // Read by the wardrobe code (Vicki edition: always false).
 pub const BODY_SWITCH: bool = true;
 /// TEST 22: whose moves (the brawling style) a lead built from a character's model gets:
 /// 0 the lead's own, 1 the other lead's, 2 the character's own. See `wears::body_lend`.
@@ -185,9 +185,11 @@ static RESTORE: AtomicBool = AtomicBool::new(false);
 static PLACES: AtomicBool = AtomicBool::new(false);
 /// TEST (alpha 5.1 test 1, 2026-12-12), "story garments": with Lucia's wardrobe ON, an outfit the
 /// story puts together on Lucia's own body (the prison jumpsuit, as far as the notes go) is worn
-/// by Vicki on her own face, hair and body: Vicki's base skin plus that outfit's garments. Only an
-/// outfit with a full-body garment (a dress or a jumpsuit) is merged. Off unless the file says on;
-/// off is exactly the behaviour before. No menu row. See `wears::Lead::story_made`.
+/// by Vicki on her own face, hair and body: Vicki's base skin plus that outfit's garments. Off
+/// unless the file says on; off is exactly the behaviour before. No menu row.
+/// 0.10.0: also merges Kerosene's wardrobe outfits (a composed outfit with Lucia's body and at
+/// least `wears::MIN_MERGE_GARMENTS` garments), so Kerosene's clothing changes apply to Vicki.
+/// See `wears::Lead::story_made`.
 static STORY_GARMENTS: AtomicBool = AtomicBool::new(true);
 /// TEST, with story garments: the game's own outfit's files are asked for in the next frame, and
 /// the made look is given only at a request after that. Off unless the file says on: no shipped

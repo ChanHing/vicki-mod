@@ -209,6 +209,13 @@ const STORY_OUTFITS: [u32; 1] = [0x9147_f2fe];
 /// and the game's own put-together 0x3d00fbce). An outfit with it and Lucia's hair gets Vicki's.
 const FLASHBACK_GARMENTS: [u32; 1] = [0xeaba_8bc0];
 
+/// 0.10.0 (direction A, Kerosene wardrobe): an outfit built on Lucia's own body is merged onto
+/// Vicki's base skin even without a full-body garment (dress/jumpsuit) when it carries at least
+/// this many of Lucia's garments (a top, bottoms, shoes and underwear of a wardrobe state).
+/// Kerosene's Wardrobe rebuilds the look from the character's inventory worn items, so every
+/// change arrives as such a composed outfit; requiring a dress there would drop every change.
+const MIN_MERGE_GARMENTS: usize = 3;
+
 /// Story-garment lines said once a session: (id, filed, which line).
 static STORY_SAID: Mutex<Vec<(u32, u32, u8)>> = Mutex::new(Vec::new());
 
@@ -1055,13 +1062,21 @@ impl Lead {
                 if through {
                     return None;
                 }
-                // TEST, story garments: an outfit the story put together on Lucia's own body (the
-                // prison jumpsuit, as the notes have it; not yet seen in a log of this DLL), with
-                // the wardrobe ON: Vicki's base skin with that outfit's garments, at a dress only.
+                // 0.10.0 (direction A): an outfit that would otherwise be replaced by Vicki's
+                // fixed look (Lucia's own body in it, or a bodiless composed outfit): merge its
+                // garments onto Vicki's base skin instead. Kerosene's Wardrobe (metaped dress
+                // from the inventory) and the game's story outfits arrive here.
                 // `None`: as before, the worn look is put on below.
-                if story && hers && mode == Wardrobe::Auto {
+                if story && mode == Wardrobe::Auto {
                     if let Some(p) = pieces.as_ref() {
                         if asked == Asked::Dress {
+                            if !hers && story_once(mem::u32(appearance as usize).unwrap_or(0), filed, 13) {
+                                say(format_args!(
+                                    "{} wears: story garments: composer/wear: a bodiless outfit (id {:#010x} filed {filed:#010x}, kind 3): trying to merge its garments onto Vicki's base skin",
+                                    self.name,
+                                    mem::u32(appearance as usize).unwrap_or(0)
+                                ));
+                            }
                             // TEST 3: the game puts a listed story outfit together again on top of
                             // what she wears (seen in test 2, 20:55:38: id 0x3d00fbce, kind 3, 55
                             // pieces, its garments exactly the prison's four). Every garment of it
@@ -1086,27 +1101,6 @@ impl Lead {
                                 ));
                             }
                         }
-                    }
-                }
-                if bodiless {
-                    // A bodiless look with only a few pieces missing (e.g. from the barber: a new
-                    // hair colour on top of an existing look) is a dynamic change the game makes.
-                    // Let it pass through — replacing it would lose the change. A look with many
-                    // pieces missing (e.g. a wardrobe outfit) is replaced as before: Kerosene's
-                    // body-shape clothing fit expects the replacement, not the raw game look.
-                    let missing = of - held;
-                    if missing <= 3 {
-                        let id = mem::u32(appearance as usize).unwrap_or(0);
-                        if let Ok(mut said) = GUARDED.lock() {
-                        if !said.contains(&(id, filed)) && said.len() < 4096 {
-                            said.push((id, filed));
-                            say(format_args!(
-                                "{} wears: bodiless look (id {id:#010x} filed {filed:#010x}, {held} of {of} pieces, {missing} missing): let through (dynamic change, e.g. barber)",
-                                self.name
-                            ));
-                        }
-                    }
-                        return None;
                     }
                 }
             }
@@ -1210,11 +1204,12 @@ impl Lead {
             }
             return None;
         }
-        if need_full && full.is_empty() {
+        if need_full && full.is_empty() && sorted.garments.len() < MIN_MERGE_GARMENTS {
             if story_once(id, filed, 6) {
                 say(format_args!(
-                    "{} wears: story garments: outfit id {id:#010x} filed {filed:#010x}: would merge (no full-body garment): [{}]; not merged, the worn look is put on",
+                    "{} wears: story garments: outfit id {id:#010x} filed {filed:#010x}: would merge ({} garments, no full-body garment): [{}]; not merged, the worn look is put on",
                     self.name,
+                    sorted.garments.len(),
                     shown(&sorted.garments)
                 ));
             }
@@ -2089,10 +2084,13 @@ static PENDING_BODY: Mutex<[Option<Pieces>; 2]> = Mutex::new([None, None]);
 static FILLS: Mutex<Vec<(u32, u64, u32, u8)>> = Mutex::new(Vec::new());
 static VIEW_SAID: AtomicU64 = AtomicU64::new(0);
 /// The fill routine's way out: its pops before the `ret` (the result is in `al` by then).
+#[allow(dead_code)]
 const FILL_EXIT: usize = 0x01ad_9133;
+#[allow(dead_code)]
 const FILL_EXIT_BYTES: [u8; 6] = [0x5B, 0x5D, 0x5F, 0x5E, 0x41, 0x5C];
 
 /// The pieces of the state `handle` as it stands (none when it names no state).
+#[allow(dead_code)]
 fn items_of_state(handle: u32) -> Pieces {
     let c = composer();
     // SAFETY: the game's own getter for a state's entry, under the game's lock for its composer.
@@ -2155,6 +2153,7 @@ pub fn fill_entered(ped: u64, state: u32, mode: u8) {
 /// At the way out of "fill a state from a ped": for a lead who wears a character with the
 /// wardrobe OFF, the state is given what the game last put on the lead, in place of what the
 /// mod draws (mode 0: the body's pieces, 1: the clothes, 2: both).
+#[allow(dead_code)]
 unsafe extern "C" fn fill_left(regs: *mut Regs) {
     let regs = unsafe { &*regs };
     // SAFETY: no arguments.
@@ -2874,6 +2873,7 @@ fn each_piece(not: &[(usize, usize)], mut each: impl FnMut(usize, &[u8])) -> u64
 /// the same pointer there and every ordinary character another one (log of 2026-12-09), and
 /// copying it is what cured the red health bar. Each distinct block is written out word by word
 /// (as hex, and as a number where it reads as a plausible float), with whose record points at it.
+#[allow(dead_code)]
 pub fn research_stat_blocks() {
     let mut owners: Vec<(u64, Vec<String>)> = Vec::new();
     for lead in &LEADS {
@@ -2916,6 +2916,7 @@ pub fn research_stat_blocks() {
     }
 }
 
+#[allow(dead_code)]
 pub fn research_styles() {
     let started = std::time::Instant::now();
     let mut wanted: Vec<(u32, &str)> = Vec::new();
@@ -3213,27 +3214,61 @@ pub fn research_scan() {
     ));
 }
 
-/// Places the hooks. The dress/build/session hooks are DISABLED to avoid conflict with
-/// Kerosene's MetaPed dress path (both hook the game's dress functions). Body Shape and
-/// Skin hooks are independent and stay enabled.
+/// Places the hooks, all at once with the game's other threads held (0.10.0: the 0.9.8 dress
+/// hooks are back — the wardrobe/skin merge in `worn_under` lets Kerosene's outfits through
+/// onto Vicki instead of the hooks being switched off).
 pub fn install(base: usize) -> Result<(), String> {
-    crate::log("wears: dress hooks DISABLED (Kerosene conflict); skin hooks only");
-    // Skin hooks are independent of the wardrobe dress hooks — keep them.
-    let mut patches: Vec<Patch> = vec![];
-    crate::skin::install(base, &mut patches);
-    if !patches.is_empty() {
-        hook::write_live(&patches)?;
+    BASE.store(base, Relaxed);
+    let mut patches: Vec<Patch> = vec![
+        hook::hook_entry(base + APPLY_OUTFIT, &APPLY_OUTFIT_PROLOGUE, outfit_entered, "dress hook")?,
+        hook::hook_entry(base + BUILD_PED, &BUILD_PED_PROLOGUE, build_entered, "build hook")?,
+        // The call site is checked against the routine's address, so it is made before the
+        // entry above is written (the call's bytes do not change).
+        hook::redirect_call(base + WRAPPER_DRESS_SITE, base + APPLY_OUTFIT, dress_called, true, "repeat filter")?,
+        hook::hook_entry(base + CREATE_PLAYER, &CREATE_PLAYER_PROLOGUE, create_entered, "session hook")?,
+        hook::redirect_call(base + EVERY_FRAME_SITE, base + EVERY_FRAME_TARGET, tick, false, "every-frame hook")?,
+    ];
+    // RESEARCH (test 6): a watch on the composer's "add a piece". Left out if the bytes differ.
+    match hook::hook_entry(base + ADD_PIECE, &ADD_PIECE_PROLOGUE, piece_added, "research: watch on add-a-piece") {
+        Ok(patch) => patches.push(patch),
+        Err(why) => say(format_args!("research: the watch on add-a-piece was not placed: {why}")),
     }
+    // TEST 12: the finish of a state (watch, and the fix tried), and the dressing from a state.
+    match hook::hook_entry(base + FINISH_STATE, &FINISH_STATE_PROLOGUE, state_finished, "test 12: finish-a-state") {
+        Ok(patch) => patches.push(patch),
+        Err(why) => say(format_args!("test 12: the hook on finish-a-state was not placed: {why}")),
+    }
+    // TEST 13: a state put together from a base and item states (same first bytes as the finish).
+    match hook::hook_entry(base + MERGE_STATES, &FINISH_STATE_PROLOGUE, states_merged, "test 13: merge-states") {
+        Ok(patch) => patches.push(patch),
+        Err(why) => say(format_args!("test 13: the hook on merge-states was not placed: {why}")),
+    }
+    match hook::hook_entry(base + FROM_STATE, &FROM_STATE_PROLOGUE, state_put_on, "test 12: dress-from-state") {
+        Ok(patch) => patches.push(patch),
+        Err(why) => say(format_args!("test 12: the hook on dress-from-state was not placed: {why}")),
+    }
+    say(format_args!("{} hooks placed (dress, build, repeat filter, session, every frame; research: add-a-piece, the watch)", patches.len()));
+    // Skin hooks (0.9.6+): independent of the dress hooks, and placed with the same batch.
+    crate::skin::install(base, &mut patches);
+    hook::write_live(&patches)?;
     Ok(())
 }
 
 /// Whether the bytes at every hook's place are as this game build has them (the runtime may
 /// still be setting the code up right after the image appears).
 pub fn code_ready(base: usize) -> bool {
-    // Only the hooks this build actually places are waited for. The dress/build/session hooks
-    // are off since 0.9.9, and checking them here would also mean that a co-installed mod that
-    // owns those bytes (Kerosene's MetaPed dress) could keep `install` from ever running — and
-    // with it the skin hooks, which are independent and still wanted. Readiness of the skin
-    // hooks is checked in `skin::code_ready` instead.
-    crate::skin::code_ready(base)
+    let check = |rva: usize, bytes: &[u8]| {
+        let mut b = vec![0u8; bytes.len()];
+        mem::bytes(base + rva, &mut b) && b == bytes
+    };
+    let call = |site: usize, target: usize| {
+        let mut b = [0u8; 5];
+        mem::bytes(base + site, &mut b) && hook::is_call_to(&b, base + site, base + target)
+    };
+    check(APPLY_OUTFIT, &APPLY_OUTFIT_PROLOGUE)
+        && check(BUILD_PED, &BUILD_PED_PROLOGUE)
+        && check(CREATE_PLAYER, &CREATE_PLAYER_PROLOGUE)
+        && call(WRAPPER_DRESS_SITE, APPLY_OUTFIT)
+        && call(EVERY_FRAME_SITE, EVERY_FRAME_TARGET)
+        && crate::skin::code_ready(base)
 }

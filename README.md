@@ -4,7 +4,7 @@ Optimization project for [Sweet-Victory/vicki-mod](https://github.com/Sweet-Vict
 following the engineering practices of [larpcity/larp](https://github.com/larpcity/larp/releases)
 latest stable **v1.3.0**.
 
-## Current version: 0.10.1 (from the 0.9.8 outfit-hook baseline: full dress/build/session/every-frame hooks restored + Kerosene wardrobe merge (direction A) + direction D: VODKA installer, damaged-look self-heal, docs + tattoo auto-discovery (skin=auto) + auto log summary; upstream Alpha 5.1 + preload + configurable menu key + A3 log + story outfits + 3-state wardrobe + skin routes; body-shape sliders removed for Kerosene; ini hot reload; MetaPed diagnose)
+## Current version: 0.10.1 (from the 0.9.8 outfit-hook baseline: full dress/build/session/every-frame hooks restored + Kerosene wardrobe merge (direction A) + direction D: VODKA installer, damaged-look self-heal, docs + tattoo auto-discovery (skin=auto, drops every decal key found on Vicki) + auto log summary; upstream Alpha 5.1 + preload + configurable menu key + A3 log + story outfits + 3-state wardrobe + skin routes; body-shape sliders removed for Kerosene; ini hot reload; MetaPed diagnose)
 
 Release file: `VickyMod-0.10.1-windows.zip` (for-Darner/vicki-mod.dll, for-CNF/winmm.dll, Install for VODKA.cmd, README.txt, README-zh.txt)
 

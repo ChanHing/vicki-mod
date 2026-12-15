@@ -475,7 +475,7 @@ const HEAD: &str = "\
 ; lucia_was_swapped, jason_was_swapped: kept by the mod (yes once that lead has played as someone else: only then is their own look given back).
 ; story_garments: on (default), with the wardrobe on, Vicki wears the prison outfit in the opening on her own face, hair and body; off, her own look there as before.
 ; story_garments_files: leave off (a test switch).
-; skin: diagnose (default, logs the skin overlay keys and the ped's MetaPed components to vicki-mod.log), off, mandy (Mandy's nine tattoo-free skin layers, Vicki's face/body kept), filter (drop the layers in tattoo_keys), or auto (finds Vicki's tattoo keys by itself, writes them to tattoo_keys below, and drops them: no hand-collected hashes needed; the decoration hook must identify her for that). Set from F5.
+; skin: diagnose (default, logs the skin overlay keys and the ped's MetaPed components to vicki-mod.log), off, mandy (Mandy's nine tattoo-free skin layers, Vicki's face/body kept), filter (drop the layers in tattoo_keys), or auto (finds every decal key on Vicki by itself — tattoos, makeup and scars alike, the keys carry no kind — writes them to tattoo_keys below and drops them: no hand-collected hashes needed; the decoration hook must identify her for that). Set from F5.
 ; tattoo_keys: comma-separated 8-digit hex overlay keys to drop when skin=filter or skin=auto. With skin=auto the mod writes this line itself; hand-set keys are kept when you switch to filter.
 ; skin_model: 16-digit hex composer model hash a route is limited to (0 = all characters). Set from the model= field in the diagnose log so other characters are untouched.
 ";
@@ -595,13 +595,17 @@ pub fn reload() -> Option<String> {
                 crate::skin::set_mode(m);
             }
             "tattoo_keys" => {
-                let keys: Vec<u32> = v
-                    .split(',')
-                    .filter_map(|x| u32::from_str_radix(x.trim().trim_start_matches("0x"), 16).ok())
-                    .collect();
-                crate::skin::set_tattoo_keys(keys.clone());
-                if let Ok(mut t) = TATTOO_KEYS.lock() {
-                    *t = keys;
+                // skin=auto discovers keys itself and writes them here; a hand-edited line must not
+                // wipe them mid-session (the tattoos would come back until the next new key).
+                if skin_mode() != 4 {
+                    let keys: Vec<u32> = v
+                        .split(',')
+                        .filter_map(|x| u32::from_str_radix(x.trim().trim_start_matches("0x"), 16).ok())
+                        .collect();
+                    crate::skin::set_tattoo_keys(keys.clone());
+                    if let Ok(mut t) = TATTOO_KEYS.lock() {
+                        *t = keys;
+                    }
                 }
             }
             "skin_model" => {

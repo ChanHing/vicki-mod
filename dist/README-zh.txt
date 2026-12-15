@@ -150,8 +150,9 @@ VODKA（vodka.exe 启动器）：
   最快安装：把 VODKA 文件夹（里面有 vodka.exe）拖到压缩包里的
   Install for VODKA.cmd 上，它会自动复制到 mods 文件夹；也可以按上面手动装。
   与 Kerosene 共存：两者可以同时装。  纹身自动发现（0.10.1 新增）：F5 里把 Skin 设为“自动”（或 ini 里 skin=auto）。
-      mod 会自己找出 Vicki 的纹身 key，写进 ini 的 tattoo_keys 并去掉它们——不用手工
-      收集哈希。前提是装饰 hook 能认出她（认不出就先跑一次 skin=diagnose）。
+      mod 会自己找出 Vicki 的全部 decal key（纹身、妆容、疤痕都有——key 本身不带类别），
+      写进 ini 的 tattoo_keys 并去掉它们——不用手工收集哈希。前提是装饰 hook 能认出她
+      （认不出就先跑一次 skin=diagnose）。
   日志自动摘要（0.10.1 新增）：extract-log.bat/ps1 的报告末尾新增 == auto summary ==
       段，直接给出 hooks 是否装好、透明检查、衣帽间合并是否触发和 PASS/FAIL/WARN 结论，
       发日志前就能自查。

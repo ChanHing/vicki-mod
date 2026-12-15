@@ -55,7 +55,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.2 (0.10.1 + merge keeps nails/accessories + Vicki-base looks left to the game + cutscene copies of the pre-story look get the story outfit)";
+const VERSION: &str = "Vicki Mod 0.10.3 (0.10.2 + story costumes arriving at a ped build are merged onto Vicki base skin too + log report summary fixes)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;

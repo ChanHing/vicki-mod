@@ -160,29 +160,36 @@ $sumHooks = 0; $sumBad = 0; $sumSkinOk = 0; $sumSkinBad = 0; $sumMerge = 0; $sum
 $sumKind1 = 0; $sumAuto = 0; $sumFrame = $false; $sumPreload = $false
 $sumLow = New-Object System.Collections.Generic.List[string]
 $sumMax = @{}
+$sumCount = @{}
+$sumLastPed = ''
 $nAll = [Math]::Min($orig.Count, $plain.Count)
 for ($i = 0; $i -lt $nAll; $i++) {
     $l = [string]$plain[$i]
     if ($l -match '(\d+) hooks placed') { $sumHooks = [Math]::Max($sumHooks, [int]$Matches[1]) } elseif ($l -match 'hooks placed') { $sumHooks = [Math]::Max($sumHooks, 1) }
     # Only failures of the critical hooks count: the research/test-12/test-13 watches are
-    # optional and are expected not to place on some builds.
-    if ($l -match 'NOT placed|NOT found|the hooks were NOT placed|stays off|fault' -and $l -notmatch 'research:|test 12:|test 13:') { $sumBad++ }
+    # optional and are expected not to place on some builds. 0.10.3: a whole word "fault"
+    # (not "off by default", which the skin line says and which used to count as a problem).
+    if ($l -match 'NOT placed|NOT found|the hooks were NOT placed|stays off|\bfault\b' -and $l -notmatch 'research:|test 12:|test 13:') { $sumBad++ }
     if ($l -match '^skin: .* hook placed') { $sumSkinOk++ }
     if ($l -match '^skin: .* NOT placed') { $sumSkinBad++ }
     if ($l -match 'auto discovered') { $sumAuto++ }
     if ($l -match 'merging its garments onto|garments kept') { $sumMerge++ }
-    if ($l -match 'not merged in this build|would merge') { $sumMergeSkip++ }
+    if ($l -match 'not merged, would keep|not merged in this build|would merge') { $sumMergeSkip++ }
     if ($l -match 'is left to the game') { $sumKind1++ }
     if ($l -match 'the every-frame hook runs') { $sumFrame = $true }
     if ($l -match 'pre-loaded') { $sumPreload = $true }
     if ($l -match '^metaped: ped=(0x[0-9A-Fa-f]+) comps=(\d+)') {
-        $sumMax[$Matches[1]] = [Math]::Max([int]$sumMax[$Matches[1]], [int]$Matches[2])
+        $p = $Matches[1]
+        $sumMax[$p] = [Math]::Max([int]$sumMax[$p], [int]$Matches[2])
+        $sumCount[$p] = 1 + [int]$sumCount[$p]
+        $sumLastPed = $p
     }
 }
-# A ped's first reading can be 1 component (before the game dresses it); only a ped that NEVER
-# got dressed (max stays low) is a transparency risk.
+# A ped's first reading can be 1 component (before the game dresses it); a placeholder ped that is
+# replaced at once (one reading, low, and another ped logged after it) is not a risk either. Only a
+# ped that kept a low count across readings, or is the last ped seen, is a transparency risk.
 foreach ($ped in $sumMax.Keys) {
-    if ($sumMax[$ped] -lt 10 -and $sumLow.Count -lt 12) { $sumLow.Add(('{0} max comps={1}' -f $ped, $sumMax[$ped])) }
+    if ($sumMax[$ped] -lt 10 -and ([int]$sumCount[$ped] -ge 2 -or $ped -eq $sumLastPed) -and $sumLow.Count -lt 12) { $sumLow.Add(('{0} max comps={1}' -f $ped, $sumMax[$ped])) }
 }
 $sumVerdict = 'PASS'
 if ($sumBad -gt 0 -or $sumSkinBad -gt 0 -or $sumHooks -eq 0) { $sumVerdict = 'FAIL' }
@@ -234,7 +241,7 @@ $report = New-Object System.Collections.Generic.List[string]
     $report.Add('hooks: ' + $(if ($sumHooks -gt 0) { "$sumHooks placed" } else { 'NOT FOUND' }) + $(if ($sumBad -gt 0) { "  <-- $sumBad problem line(s)" } else { '' }))
     $report.Add('skin hooks: ' + $(if ($sumSkinBad -eq 0) { "OK ($sumSkinOk placed)" } else { "FAIL ($sumSkinBad NOT placed)" }))
     $report.Add('every-frame hook: ' + $(if ($sumFrame) { 'running' } else { 'NOT seen' }) + '; preload: ' + $(if ($sumPreload) { 'OK' } else { 'NOT seen' }))
-    $report.Add('wardrobe merge: ' + $(if ($sumMerge -gt 0) { "TRIGGERED ($sumMerge line(s))" } elseif ($sumMergeSkip -gt 0) { "skipped ($sumMergeSkip line(s); expected when the outfit came via the build path)" } else { 'not triggered this session' }) + '; kind-1 pieces passed through: ' + $sumKind1)
+    $report.Add('wardrobe merge: ' + $(if ($sumMerge -gt 0) { "TRIGGERED ($sumMerge line(s))" } elseif ($sumMergeSkip -gt 0) { "skipped ($sumMergeSkip line(s); the outfit was not merged - wardrobe off, no garments, or failed)" } else { 'not triggered this session' }) + '; kind-1 pieces passed through: ' + $sumKind1)
     if ($sumAuto -gt 0) { $report.Add('tattoo auto-discovery: ' + $sumAuto + ' discover line(s)') }
     if ($sumLow.Count -gt 0) {
         $report.Add('LOW COMPONENT COUNT (possible transparency): ' + ($sumLow.ToArray() -join '; '))

@@ -1123,27 +1123,33 @@ impl Lead {
             }
             return None;
         }
-        // TEST 2, story garments: the prison outfit comes as a ready-made look of Lucia's (kind 4),
-        // seen in test 1 (2026-12-12 20:51:29): id 0x9147f2fe filed 0xe472b687, garments pants
-        // 375af2f1, t-shirt f4d3656b, base top e5690c42, shoes fc2ef652, dressed at game+0x19e4ecd.
-        // A look listed in `STORY_OUTFITS` is merged at a dress: its files are asked for first (a
-        // ready-made look of the game's, as `take` and `put_on` ask for theirs), then Vicki's base
-        // skin plus its garments is made. No full-body rule here: the list says what is wanted.
+        // A ready-made look with Lucia's own body in it (kind 4) is merged at a dress (0.10.0:
+        // any such look, not only the listed `STORY_OUTFITS` — Kerosene's Character Looks puts
+        // cs_lucia's looks on this way too): Vicki's base skin plus its garments. The listed
+        // story outfits have their files asked for first; other looks are ready-made and their
+        // pieces are read directly. No full-body rule here: the look is complete as it is.
         if story
             && asked == Asked::Dress
             && mode != Wardrobe::Off
             && filed as usize != self.filed.load(Relaxed)
             && mem::u8(appearance as usize + 8).is_some_and(|k| k & 0xf == 4)
-            && mem::u32(appearance as usize).is_some_and(|id| STORY_OUTFITS.contains(&id))
         {
             if let Some(p) = look_pieces(appearance).filter(|p| lucias_body(p)) {
                 let id = mem::u32(appearance as usize).unwrap_or(0);
+                let listed = STORY_OUTFITS.contains(&id);
                 let made = self.story_look.load(Relaxed);
                 let cached = made != 0 && self.story_key.lock().is_ok_and(|k| *k == Some((id, filed)));
                 if !cached && !story_failed(id, filed) {
-                    ask_files(self.number.load(Relaxed) as u32, appearance as usize);
-                    if story_once(id, filed, 10) {
-                        say(format_args!("{} wears: story garments: a listed story outfit (kind 4, id {id:#010x} filed {filed:#010x}): its files are asked for, then it is merged", self.name));
+                    if listed {
+                        ask_files(self.number.load(Relaxed) as u32, appearance as usize);
+                    }
+                    let what = if listed { 10 } else { 14 };
+                    if story_once(id, filed, what) {
+                        say(format_args!(
+                            "{} wears: story garments: a ready-made look with Lucia's body (kind 4, id {id:#010x} filed {filed:#010x}{}): merging its garments onto Vicki's base skin",
+                            self.name,
+                            if listed { ", listed story outfit, files asked for" } else { ", e.g. Character Looks" }
+                        ));
                     }
                 }
                 if let Some(look) = self.story_merge(appearance, &p, false) {

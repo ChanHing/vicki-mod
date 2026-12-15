@@ -124,7 +124,6 @@ function Build-Report {
     $metaped  = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^metaped:' -Cap 40)
     $skin     = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^skin:' -Cap 40)
     $decor    = [string[]](Pick -Orig $orig -Plain $plain -Pattern 'apply_decor' -Cap 10)
-    $body     = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^body shape:|^body:' -Cap 60)
     $settings = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^settings:' -Cap 10)
     $menu     = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^menu:' -Cap 15)
 
@@ -154,10 +153,6 @@ function Build-Report {
 
     $report.Add('== startup / hooks / settings ==')
     if ($startup.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $startup }
-    $report.Add('')
-
-    $report.Add('== body shape / sliders ==')
-    if ($body.Count -eq 0) { $report.Add('(none - body shape module did not log or is off)') } else { Add-Section $report $body }
     $report.Add('')
 
     $report.Add('== metaped (unique ped lines) ==')

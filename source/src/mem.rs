@@ -23,6 +23,7 @@ pub fn u8(address: usize) -> Option<u8> {
     bytes(address, &mut b).then(|| b[0])
 }
 
+#[allow(dead_code)] // Kept next to the other readers.
 pub fn u16(address: usize) -> Option<u16> {
     let mut b = [0; 2];
     bytes(address, &mut b).then(|| u16::from_le_bytes(b))

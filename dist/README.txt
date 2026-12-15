@@ -1,4 +1,4 @@
-Vicki Mod 0.9.14 (alpha 5.1 + optimizations)
+Vicki Mod 0.9.16 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -36,19 +36,14 @@ Based on the upstream Alpha 5.1, with optimizations on top:
       included — are merged in. The animation lines up and she is still Vicki.
       On by default (story_garments = on in vicki-mod.ini).
 
-  Height and body shape
-  Height and body shape
-      The 0.9.1 global body-scale experiment is gone: its actor-root anchor is
-      a global scale that also grows scene characters and breaks cutscenes.
-      NEW in 0.9.14: an optional Height slider (F5) makes her taller through
-      the game's own entity-matrix size slots (the spare w slots of "size - 1"),
-      never below her own height, capped at 125%. Note: without Kerosene's
-      standing fix a taller body stands on slightly bent knees.
-      Experimental: test a seated cutscene before relying on it. Ported from
-      Kerosene's Body Shape (GPL-3.0-or-later); see docs/body-shape-research.md.
-      0.9.7 fixed the slider direction (it was making her fatter, not slimmer).
-      The values are re-applied every 500 ms, so a cutscene that resets the
-      game's own values is corrected within half a second.
+  Body shape, height and muscle: removed (NEW in 0.9.16)
+      0.9.14 had added Height / Muscle / Body shape / Thigh sliders here, but
+      they did exactly what Kerosene's own Body Shape already does (same fat
+      and muscle controls, same entity-matrix size slots). With Kerosene
+      installed the two mods kept overwriting each other, so all of those
+      sliders were removed: use Kerosene's Body Shape panel instead. Vicki's
+      face, body, hair and outfits from this mod are unchanged. Old ini keys
+      (slim / thigh / muscle / height) are ignored and removed from the file.
 
   Skin: two tattoo-removal routes (NEW in 0.9.6, experimental)
       Vicki's tattoos live in the game's decals system (game+0x37437d0),
@@ -79,18 +74,17 @@ Based on the upstream Alpha 5.1, with optimizations on top:
       The outfit hooks this build used to place are switched OFF. Kerosene's
       MetaPed path and ours hook the same dress routine and would fight over
       the look (double dressing, flicker, a cleared outfit override), so this
-      build now carries only Body shape, Thigh and Skin. Nothing is lost for
-      now: the tattoo routes did not work yet either way.
-      vicki-mod.ini now records "ini_version = 2". An older file (no version
-      line, "slim = 0" from an earlier default) is migrated once to the current
-      defaults (slim 13%, thigh 17%) and rewritten. You no longer have to delete
-      the ini to make Body shape take effect.
+      build now only places the skin hooks. Body shape, muscle and height are
+      left to Kerosene's own Body Shape panel (our duplicate sliders were
+      removed in 0.9.16).
+      vicki-mod.ini records "ini_version = 3"; an older file is rewritten once
+      without the removed body-shape keys.
 
   Changing vicki-mod.ini while the game runs (NEW in 0.9.11)
       The file is read again every half second, so a saved change takes effect
       within about a second — no restart, no re-install. When the values really
       changed the log writes one "settings: ..." line; that is how you know it
-      was picked up. Body shape, Thigh, Skin, the wardrobe / story-garment
+      was picked up. Skin, the wardrobe / story-garment
       switches and mod on/off are live. The exceptions are "lucia = <id>" and
       "lucia_body = theirs": those build a new ped, so they show after a scene
       change or a reload.
@@ -180,12 +174,6 @@ row at the bottom.
               and shops dress her and story costumes are merged onto her;
               Off: she stays in the outfit above; On: raw pass-through (Lucia
               returns in cutscenes).
-  Body shape  0% (natural) .. 20% slim, in 1% steps; default 13%. Makes her slimmer
-              with the game's own body controls (belly, hips, chest, love handles,
-              shoulders, arms, forearms, calves); height and face unchanged.
-              Experimental — set 0 to put her body back.
-  Thigh       0% (natural) .. 20% slim, in 1% steps; default 17%. Slims her
-              thighs and butt more than the rest, independently of Body Shape.
   Skin        off / diagnose / mandy / filter (arrow keys cycle). diagnose
               (default) logs her skin layers and decals; mandy and filter are two
               ways to remove tattoos while she stays Vicki. NOTE: as of 0.9.9

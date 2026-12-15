@@ -3217,7 +3217,7 @@ pub fn research_scan() {
 /// Kerosene's MetaPed dress path (both hook the game's dress functions). Body Shape and
 /// Skin hooks are independent and stay enabled.
 pub fn install(base: usize) -> Result<(), String> {
-    crate::log("wears: dress hooks DISABLED (Kerosene conflict); body shape + skin only");
+    crate::log("wears: dress hooks DISABLED (Kerosene conflict); skin hooks only");
     // Skin hooks are independent of the wardrobe dress hooks — keep them.
     let mut patches: Vec<Patch> = vec![];
     crate::skin::install(base, &mut patches);

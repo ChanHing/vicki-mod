@@ -1,3 +1,5 @@
+> **Status (0.9.16):** our own body-shape / thigh / muscle / height sliders were removed because they duplicated Kerosene's Body Shape controls and matrix size slots and overwrote each other; this document is kept as research history.
+
 # Body shape and tattoo removal: research and port plan
 
 > Researched 2026-12-14 from two third-party projects that run on the same game build

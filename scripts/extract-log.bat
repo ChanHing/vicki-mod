@@ -1,25 +1,19 @@
 @echo off
-rem Drag vicki-mod.log (one or more files) onto this .bat file.
+rem Double-click: extracts the default log J:\7\vodka-win64\mods\vicki-mod.log
+rem Drag vicki-mod.log (one or more files) onto this .bat file to use another log.
 rem A report named vicki-mod-report.txt is written next to each log.
 setlocal
-if "%~1"=="" (
-  echo Drag vicki-mod.log onto this .bat file to extract the report.
-  echo You can drag several files at once.
-  echo.
-  pause
-  exit /b 1
-)
 set "PS1=%~dp0extract-log.ps1"
 if not exist "%PS1%" (
   echo extract-log.ps1 not found next to this batch file.
   pause
   exit /b 1
 )
-where powershell >nul 2>nul
-if errorlevel 1 (
-  echo PowerShell is required but was not found on PATH.
+if "%~1"=="" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%"
+  echo.
   pause
-  exit /b 1
+  exit /b
 )
 
 :loop

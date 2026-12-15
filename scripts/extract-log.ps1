@@ -1,33 +1,38 @@
 # Extracts the fields we need from vicki-mod.log into a small report.
-# Drag a log file onto extract-log.bat, or run:
+# Double-click extract-log.bat (or run this script) to use the default log:
+#   J:\7\vodka-win64\mods\vicki-mod.log
+# Or drag one/more log files onto extract-log.bat, or pass a path:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File extract-log.ps1 "C:\path\vicki-mod.log"
-# Without an argument it looks for the newest vicki-mod*.log next to the script / in mods.
 # The report is written as vicki-mod-report.txt beside the log and printed on screen.
 
 param([Parameter(Position=0)][string]$Path = '')
 
 $ErrorActionPreference = 'Stop'
+$DefaultLog = 'J:\7\vodka-win64\mods\vicki-mod.log'
 
 function Find-Log {
     param([string]$Explicit)
-    if ($Explicit -and (Test-Path -LiteralPath $Explicit -PathType Leaf)) {
-        return (Resolve-Path -LiteralPath $Explicit).Path
-    }
     if ($Explicit) {
+        if (Test-Path -LiteralPath $Explicit -PathType Leaf) {
+            return (Resolve-Path -LiteralPath $Explicit).Path
+        }
         Write-Host ("Log not found: " + $Explicit) -ForegroundColor Yellow
+    }
+    if (Test-Path -LiteralPath $DefaultLog -PathType Leaf) {
+        return $DefaultLog
     }
 
     $candidates = New-Object System.Collections.Generic.List[string]
-    $here = $PSScriptRoot
-    $candidates.Add($here)
-    $candidates.Add((Join-Path $here 'mods'))
+    if ($PSScriptRoot) { $candidates.Add($PSScriptRoot) }
+    $candidates.Add([System.IO.Path]::GetDirectoryName($DefaultLog))
     $candidates.Add((Join-Path (Get-Location).Path 'mods'))
-    $candidates.Add((Join-Path (Get-Location).Path '.'))
+    $candidates.Add((Get-Location).Path)
     if ($env:LOCALAPPDATA) { $candidates.Add((Join-Path $env:LOCALAPPDATA 'darner\mods')) }
 
     $best = $null
     $bestTime = [datetime]::MinValue
     foreach ($dir in $candidates) {
+        if (-not $dir) { continue }
         if (-not (Test-Path -LiteralPath $dir)) { continue }
         foreach ($f in Get-ChildItem -LiteralPath $dir -Filter 'vicki-mod*.log' -File -ErrorAction SilentlyContinue) {
             if ($f.LastWriteTime -gt $bestTime) { $best = $f.FullName; $bestTime = $f.LastWriteTime }
@@ -38,18 +43,24 @@ function Find-Log {
 
 function Read-Lines {
     param([string]$File)
+    $content = New-Object System.Collections.Generic.List[string]
     try {
-        return @(Get-Content -LiteralPath $File -Encoding UTF8 -ErrorAction Stop)
+        foreach ($l in (Get-Content -LiteralPath $File -Encoding UTF8 -ErrorAction Stop)) {
+            $content.Add([string]$l)
+        }
     } catch {
         # The game may still hold the log open; read a copy instead.
         $tmp = Join-Path $env:TEMP ('vicki-log-' + [guid]::NewGuid().ToString('N') + '.txt')
         try {
             Copy-Item -LiteralPath $File -Destination $tmp -Force
-            return @(Get-Content -LiteralPath $tmp -Encoding UTF8)
+            foreach ($l in (Get-Content -LiteralPath $tmp -Encoding UTF8)) {
+                $content.Add([string]$l)
+            }
         } finally {
             if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
         }
     }
+    return ,([string[]]$content.ToArray())
 }
 
 # The log puts "YYYY-MM-DD HH:MM:SS.mmm  " in front of every line (a few header
@@ -60,10 +71,11 @@ function Strip-Stamp {
     $out = New-Object System.Collections.Generic.List[string]
     foreach ($l in $Lines) {
         if ($null -eq $l) { $out.Add(''); continue }
-        if ($l -match '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\s+(.*)$') { $out.Add($Matches[1]) }
-        else { $out.Add($l) }
+        $s = [string]$l
+        if ($s -match '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\s+(.*)$') { $out.Add($Matches[1]) }
+        else { $out.Add($s) }
     }
-    return ,$out.ToArray()
+    return ,([string[]]$out.ToArray())
 }
 
 function Dedupe {
@@ -72,39 +84,49 @@ function Dedupe {
     $out = New-Object System.Collections.Generic.List[string]
     foreach ($l in $Lines) {
         if ($null -eq $l) { continue }
-        $k = $l.ToLowerInvariant()
+        $s = [string]$l
+        $k = $s.ToLowerInvariant()
         if (-not $seen.ContainsKey($k)) {
             $seen[$k] = $true
-            $out.Add($l)
+            $out.Add($s)
             if ($out.Count -ge $Cap) { break }
         }
     }
-    return ,$out.ToArray()
+    return ,([string[]]$out.ToArray())
 }
 
 # Original (stamped) lines whose message matches $Pattern, deduplicated.
 function Pick {
     param([string[]]$Orig, [string[]]$Plain, [string]$Pattern, [int]$Cap)
     $picked = New-Object System.Collections.Generic.List[string]
-    for ($i = 0; $i -lt $Orig.Count; $i++) {
-        if ($Plain[$i] -match $Pattern) { $picked.Add($Orig[$i]) }
+    $n = [Math]::Min($Orig.Count, $Plain.Count)
+    for ($i = 0; $i -lt $n; $i++) {
+        if ($Plain[$i] -match $Pattern) { $picked.Add([string]$Orig[$i]) }
     }
-    return Dedupe $picked.ToArray() $Cap
+    $pickedOut = Dedupe -Lines ([string[]]$picked.ToArray()) -Cap $Cap
+    return ,([string[]]$pickedOut)
+}
+
+function Add-Section {
+    param($Report, $Lines)
+    foreach ($l in $Lines) {
+        $Report.Add([string]$l)
+    }
 }
 
 function Build-Report {
     param([string]$LogPath, [string[]]$Lines)
 
-    $orig = @($Lines)
-    $plain = Strip-Stamp $orig
+    $orig = [string[]]$Lines
+    $plain = [string[]](Strip-Stamp -Lines $orig)
 
-    $startup = Pick $orig $plain 'game found at|Vicki Mod 0\.|wears:|hook (?:placed|NOT placed|not placed)|stays off|never looked|NOT found|signature|not 1\.0\.2\.1|menu ready|fault|the hooks were|settings:' 40
-    $metaped = Pick $orig $plain '^metaped:' 40
-    $skin    = Pick $orig $plain '^skin:' 40
-    $decor   = Pick $orig $plain 'apply_decor' 10
-    $body    = Pick $orig $plain '^body shape:|^body:' 60
-    $settings = Pick $orig $plain '^settings:' 10
-    $menu    = Pick $orig $plain '^menu:' 15
+    $startup  = [string[]](Pick -Orig $orig -Plain $plain -Pattern 'game found at|Vicki Mod 0\.|wears:|hook (?:placed|NOT placed|not placed)|stays off|never looked|NOT found|signature|not 1\.0\.2\.1|menu ready|fault|the hooks were' -Cap 40)
+    $metaped  = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^metaped:' -Cap 40)
+    $skin     = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^skin:' -Cap 40)
+    $decor    = [string[]](Pick -Orig $orig -Plain $plain -Pattern 'apply_decor' -Cap 10)
+    $body     = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^body shape:|^body:' -Cap 60)
+    $settings = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^settings:' -Cap 10)
+    $menu     = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^menu:' -Cap 15)
 
     # Unique cat:item pairs across every metaped line, with how often each was seen.
     $counts = @{}
@@ -119,44 +141,47 @@ function Build-Report {
             }
         }
     }
-    $compList = @($counts.GetEnumerator() | Sort-Object Value -Descending | ForEach-Object { '{0} x{1}' -f $_.Key, $_.Value })
+    $compList = New-Object System.Collections.Generic.List[string]
+    foreach ($e in ($counts.GetEnumerator() | Sort-Object Value -Descending)) {
+        $compList.Add(('{0} x{1}' -f [string]$e.Key, [int]$e.Value))
+    }
 
     $report = New-Object System.Collections.Generic.List[string]
     $report.Add('Vicki Mod log report - generated ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
     $report.Add('Log: ' + $LogPath)
-    $report.Add('Lines: ' + $Lines.Count)
+    $report.Add('Lines: ' + $orig.Count)
     $report.Add('')
 
     $report.Add('== startup / hooks / settings ==')
-    if ($startup.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($startup) }
+    if ($startup.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $startup }
     $report.Add('')
 
     $report.Add('== body shape / sliders ==')
-    if ($body.Count -eq 0) { $report.Add('(none - body shape module did not log or is off)') } else { $report.AddRange($body) }
+    if ($body.Count -eq 0) { $report.Add('(none - body shape module did not log or is off)') } else { Add-Section $report $body }
     $report.Add('')
 
     $report.Add('== metaped (unique ped lines) ==')
-    if ($metaped.Count -eq 0) { $report.Add('(none - skin=diagnose may be off, or no ped components were read)') } else { $report.AddRange($metaped) }
+    if ($metaped.Count -eq 0) { $report.Add('(none - skin=diagnose may be off, or no ped components were read)') } else { Add-Section $report $metaped }
     $report.Add('')
 
     $report.Add('== unique components (cat:item, seen N times) ==')
-    if ($compList.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($compList) }
+    if ($compList.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $compList }
     $report.Add('')
 
     $report.Add('== skin ==')
-    if ($skin.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($skin) }
+    if ($skin.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $skin }
     $report.Add('')
 
     $report.Add('== apply_decor ==')
-    if ($decor.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($decor) }
+    if ($decor.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $decor }
     $report.Add('')
 
     $report.Add('== settings ==')
-    if ($settings.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($settings) }
+    if ($settings.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $settings }
     $report.Add('')
 
     $report.Add('== menu ==')
-    if ($menu.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($menu) }
+    if ($menu.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $menu }
     $report.Add('')
 
     return ($report -join "`r`n")
@@ -165,6 +190,7 @@ function Build-Report {
 $logPath = Find-Log -Explicit $Path
 if (-not $logPath) {
     Write-Host 'No vicki-mod.log found.' -ForegroundColor Yellow
+    Write-Host ('Expected default path: ' + $DefaultLog)
     Write-Host 'Drag vicki-mod.log onto extract-log.bat, or pass the path as an argument.'
     exit 1
 }

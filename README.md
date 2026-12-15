@@ -62,6 +62,13 @@ See [dist/README.txt](dist/README.txt) (English) and
 [dist/README-zh.txt](dist/README-zh.txt) (中文使用说明) — install, the F5 menu,
 and removing the mod.
 
+**VODKA**: in the launcher open **Mods → Open folder** (the `mods` folder beside
+`vodka.exe`), copy `for-Darner/vicki-mod.dll` in, refresh the list and make sure
+it is enabled, then start the game as usual. `vicki-mod.ini` and
+`vicki-mod.log` are written beside the DLL. No renaming to `winmm.dll` is needed.
+It runs alongside Kerosene: our wardrobe hooks are off since 0.9.9 and the
+MetaPed log is read-only.
+
 ## Documentation
 
 - [docs/story-dresses-and-wardrobe.md](docs/story-dresses-and-wardrobe.md) — the three-state wardrobe and why `Auto` is the default, the root cause of the 0.5.0 chapter-1 yacht "story dress does not apply" bug, how story_merge prevents a repeat, and what to check in the log

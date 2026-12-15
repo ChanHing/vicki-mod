@@ -141,9 +141,18 @@ Darner (official darner.exe):
 
 Both files are the same mod; for CNF it has to be named winmm.dll.
 
-VODKA (vodka.exe): the same as Darner — copy for-Darner\vicki-mod.dll into
-VODKA's mods folder (next to vodka.exe; make the folder if there is none), then
-start VODKA as usual.
+VODKA (vodka.exe + launcher):
+  1. Open the VODKA launcher, go to Mods and click "Open folder" — that is the
+     mods folder beside vodka.exe (create it if necessary).
+  2. Copy for-Darner\vicki-mod.dll into it; keep the name vicki-mod.dll
+     (VODKA loads DLLs from mods directly — no renaming to winmm.dll needed).
+  3. Back in the launcher, refresh the Mods list and make sure vicki-mod.dll
+     is enabled. Close the game before switching mods on or off; the launcher
+     applies the change on the next launch.
+  4. Start the game as usual. vicki-mod.ini and vicki-mod.log are written in
+     the mods folder (beside the DLL).
+  Coexists with Kerosene: both can be installed together. Our wardrobe hooks
+  are off since 0.9.9 and the 0.9.13 MetaPed log is read-only.
 
 Updating from alpha 4.x: replace the old file. Your old vicky-swap.ini is not
 read any more; the settings file is vicki-mod.ini.

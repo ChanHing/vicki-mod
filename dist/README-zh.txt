@@ -126,8 +126,17 @@ Darner（官方 darner.exe）：
 
 两个文件是同一个 mod；CNF 上必须命名为 winmm.dll。
 
-VODKA（vodka.exe）：与 Darner 相同——把 for-Darner\vicki-mod.dll 复制到
-VODKA 的 mods 文件夹（vodka.exe 旁边；没有就新建），然后照常启动 VODKA。
+VODKA（vodka.exe 启动器）：
+  1. 打开 VODKA 启动器，进入 Mods 页，点“打开文件夹”（Open folder），
+     会打开 vodka.exe 旁边的 mods 文件夹（没有就新建）。
+  2. 把 for-Darner\vicki-mod.dll 复制进去，文件名保持 vicki-mod.dll 即可
+     （VODKA 直接加载 mods 里的 DLL，不需要像 CNF 那样改名 winmm.dll）。
+  3. 回到启动器刷新 Mods 列表，确认 vicki-mod.dll 已启用；
+     开关 mod 之前请先关闭游戏（启动器在下一次启动时应用改动）。
+  4. 照常启动游戏。vicki-mod.ini 和 vicki-mod.log 会生成在 mods 文件夹里
+     （DLL 旁边）。
+  与 Kerosene 共存：两者可以同时装。我们已关闭自己的换装 hook，0.9.13 的
+  MetaPed 诊断只读不写，不会和 Kerosene 的换装冲突。
 
 从 alpha 4.x 升级：替换旧文件即可。旧的 vicky-swap.ini 不再读取，
 配置文件现在是 vicki-mod.ini。

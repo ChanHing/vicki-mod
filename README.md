@@ -4,9 +4,9 @@ Optimization project for [Sweet-Victory/vicki-mod](https://github.com/Sweet-Vict
 following the engineering practices of [larpcity/larp](https://github.com/larpcity/larp/releases)
 latest stable **v1.3.0**.
 
-## Current version: 0.10.1 (from the 0.9.8 outfit-hook baseline: full dress/build/session/every-frame hooks restored + Kerosene wardrobe merge (direction A) + direction D: VODKA installer, damaged-look self-heal, docs + tattoo auto-discovery (skin=auto, drops every decal key found on Vicki) + auto log summary; upstream Alpha 5.1 + preload + configurable menu key + A3 log + story outfits + 3-state wardrobe + skin routes; body-shape sliders removed for Kerosene; ini hot reload; MetaPed diagnose)
+## Current version: 0.10.2 (from the 0.9.8 outfit-hook baseline: full dress/build/session/every-frame hooks restored + Kerosene wardrobe merge (direction A) + direction D: VODKA installer, damaged-look self-heal, docs + tattoo auto-discovery (skin=auto, drops every decal key found on Vicki) + auto log summary; upstream Alpha 5.1 + preload + configurable menu key + A3 log + story outfits + 3-state wardrobe + skin routes; body-shape sliders removed for Kerosene; ini hot reload; MetaPed diagnose)
 
-Release file: `VickyMod-0.10.1-windows.zip` (for-Darner/vicki-mod.dll, for-CNF/winmm.dll, Install for VODKA.cmd, README.txt, README-zh.txt)
+Release file: `VickyMod-0.10.2-windows.zip` (for-Darner/vicki-mod.dll, for-CNF/winmm.dll, Install for VODKA.cmd, README.txt, README-zh.txt)
 
 Upstream check (2026-12-15): [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory/vicki-mod)
 still ends at **Alpha 5.1** (2026-12-13, commit `6ca8e71`), but the same author's successor
@@ -93,3 +93,5 @@ alpha 2.2 (GPL-3.0-or-later): its `menu_key` setting, `key_name` / `key_allowed`
 "Menu key" capture and the picker-key precedence, fitted to this build's modules. Its 2.x
 notes on skeleton swap, moves and story characters were read for the comparison only — no code
 from those features is included.
+
+0.10.2 fixes (from the 2026-12-15 0.10.1 log): the wardrobe merge keeps non-body pieces the catalogue does not list (fingernails/toenails, piercings, accessories) instead of dropping them; a composed Vicki look that holds her base body is left to the game instead of being weighed against the worn look by exact pairs (changed variants made nails/small changes vanish); while a story outfit is active, the game dressing a cutscene double with the pre-story look gives it the made story look.

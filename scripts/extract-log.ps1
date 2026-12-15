@@ -120,7 +120,7 @@ function Build-Report {
     $orig = [string[]]$Lines
     $plain = [string[]](Strip-Stamp -Lines $orig)
 
-    $startup  = [string[]](Pick -Orig $orig -Plain $plain -Pattern 'game found at|Vicki Mod 0\.|wears:|hook (?:placed|NOT placed|not placed)|stays off|never looked|NOT found|signature|not 1\.0\.2\.1|menu ready|fault|the hooks were' -Cap 40)
+    $startup  = [string[]](Pick -Orig $orig -Plain $plain -Pattern 'game found at|Vicki Mod 0\.|hook (?:placed|NOT placed|not placed)|stays off|never looked|NOT found|signature|not 1\.0\.2\.1|menu ready|fault|the hooks were|hooks placed|every-frame hook runs|pre-loaded|skin: .*hook placed' -Cap 60)
     $metaped  = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^metaped:' -Cap 40)
     $skin     = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^skin:' -Cap 40)
     $decor    = [string[]](Pick -Orig $orig -Plain $plain -Pattern 'apply_decor' -Cap 10)
@@ -163,7 +163,7 @@ $sumMax = @{}
 $nAll = [Math]::Min($orig.Count, $plain.Count)
 for ($i = 0; $i -lt $nAll; $i++) {
     $l = [string]$plain[$i]
-    if ($l -match '(\d+) hooks placed') { $sumHooks = [Math]::Max($sumHooks, [int]$Matches[1]) }
+    if ($l -match '(\d+) hooks placed') { $sumHooks = [Math]::Max($sumHooks, [int]$Matches[1]) } elseif ($l -match 'hooks placed') { $sumHooks = [Math]::Max($sumHooks, 1) }
     # Only failures of the critical hooks count: the research/test-12/test-13 watches are
     # optional and are expected not to place on some builds.
     if ($l -match 'NOT placed|NOT found|the hooks were NOT placed|stays off|fault' -and $l -notmatch 'research:|test 12:|test 13:') { $sumBad++ }
@@ -186,7 +186,8 @@ foreach ($ped in $sumMax.Keys) {
 }
 $sumVerdict = 'PASS'
 if ($sumBad -gt 0 -or $sumSkinBad -gt 0 -or $sumHooks -eq 0) { $sumVerdict = 'FAIL' }
-$report = New-Object System.Collections.Generic.List[string]
+$report = New-Object System.Collections.Generic.List[string]
+
     $report.Add('Vicki Mod log report - generated ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
     $report.Add('Log: ' + $LogPath)
     $report.Add('Lines: ' + $orig.Count)
@@ -220,10 +221,14 @@ $report = New-Object System.Collections.Generic.List[string]
     if ($settings.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $settings }
     $report.Add('')
 
-    $report.Add('== menu ==')
-    if ($menu.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $menu }
-    $report.Add('')
-
+    $report.Add('== menu ==')
+
+    if ($menu.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $menu }
+
+    $report.Add('')
+
+
+
 
     $report.Add('== auto summary ==')
     $report.Add('hooks: ' + $(if ($sumHooks -gt 0) { "$sumHooks placed" } else { 'NOT FOUND' }) + $(if ($sumBad -gt 0) { "  <-- $sumBad problem line(s)" } else { '' }))

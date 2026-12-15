@@ -315,6 +315,16 @@ pub struct Lead {
     story_look: AtomicUsize,
     story_key: Mutex<Option<(u32, u32)>>,
     story_pieces: Mutex<Pieces>,
+    /// The pieces of the last composed look left as it is (the lead's current Vicki look), and
+    /// the look that was worn before the current story outfit was merged. A copy of the old
+    /// look (the game dressing a cutscene double, seen 2026-12-15 22:53:39) holds no new piece:
+    /// it is given the made story look instead.
+    kept_pieces: Mutex<Pieces>,
+    story_prev: Mutex<Pieces>,
+    /// Vicki's base skin's pieces (her body without her base clothes), cached once read: a look
+    /// holding them already has a body and is left to the game instead of being weighed
+    /// against the worn look by exact pairs (a changed variant broke that count, 0.10.1).
+    base_pieces: Mutex<Pieces>,
     /// The 16 bytes of ours that hold the character's last look, read for the base skin's pieces
     /// by `skin_pieces` (0: none yet; never `skin_files`, so the base skin is not touched).
     story_base: AtomicUsize,
@@ -359,6 +369,9 @@ impl Lead {
             story_look: AtomicUsize::new(0),
             story_key: Mutex::new(None),
             story_pieces: Mutex::new(Vec::new()),
+            kept_pieces: Mutex::new(Vec::new()),
+            story_prev: Mutex::new(Vec::new()),
+            base_pieces: Mutex::new(Vec::new()),
             story_base: AtomicUsize::new(0),
             story_files: AtomicUsize::new(0),
             story_files_seen: Mutex::new(Vec::new()),
@@ -769,6 +782,9 @@ impl Lead {
         if !made {
             return None;
         }
+        if let Ok(mut cached) = self.base_pieces.lock() {
+            *cached = pieces.clone();
+        }
         if let Ok(mut held) = self.wearing_pieces.lock() {
             *held = pieces;
         }
@@ -1029,11 +1045,46 @@ impl Lead {
                         }
                     }
                 }
-                let bodiless = pieces.is_some() && of > 0 && !hers && held * 3 < of * 2;
-                let through = match mode {
+                let has_body = pieces.as_ref().is_some_and(|p| self.has_vicki_body(p));
+                let lean = pieces.as_ref().is_some_and(|p| sort_story(p).garments.is_empty());
+                let bodiless = pieces.is_some() && of > 0 && !hers && !has_body && held * 3 < of * 2;
+                let mut through = match mode {
                     Wardrobe::On => !bodiless,
                     _ => !hers && !bodiless,
                 };
+                // 0.10.2: a composed look holding Vicki's base body already has a body to show;
+                // the exact-pair count against the worn look called it bodiless when only a
+                // variant differed (seen 2026-12-15 21:53:31: a 37-piece look with 0c517518's
+                // variant c9da2588 and 1016725b was replaced by the worn look, so the change
+                // did not show). One without garments (nails, a piercing, a colour) is left to
+                // the game as it is; one with garments is still merged (kept extras below).
+                if story && mode == Wardrobe::Auto && !hers && has_body {
+                    through = lean;
+                }
+                // 0.10.2: while a story outfit is merged, the game copies the look worn before it
+                // onto a cutscene double (seen 2026-12-15 22:53:39: ped 0x100033300 got the old
+                // 39-piece Vicki look 0x95ad3d2e, "left as it is", and the cutscene showed the
+                // old clothes). A request whose pieces are all in that previous look brings
+                // nothing new: it is dressed in the made story look instead. A change that adds
+                // a piece (nails, an accessory) is not a subset and goes on as before.
+                if story && mode == Wardrobe::Auto && asked == Asked::Dress && !hers {
+                    if let (Some(p), made) = (pieces.as_ref(), self.story_look.load(Relaxed)) {
+                        if made != 0
+                            && !p.is_empty()
+                            && self.story_prev.lock().is_ok_and(|prev| !prev.is_empty() && p.iter().all(|x| prev.contains(x)))
+                        {
+                            let id = mem::u32(appearance as usize).unwrap_or(0);
+                            if story_once(id, filed, 15) {
+                                say(format_args!(
+                                    "{} wears: story garments: a copy of the look worn before the story outfit (id {id:#010x} filed {filed:#010x}, {} pieces, none new): the made story look is given instead",
+                                    self.name,
+                                    p.len()
+                                ));
+                            }
+                            return Some(made as u64);
+                        }
+                    }
+                }
                 // Story garments: the flashback from the prison window (coffee shop, bank) is put
                 // together by the game on Vicki's own look, with Lucia's flashback clothes and her
                 // bun (seen 2026-12-12 20:57:55: id 0x3d00fbce filed 0x3202c8ef, kind 3: Vicki's
@@ -1060,6 +1111,14 @@ impl Lead {
                     }
                 }
                 if through {
+                    // The lead's current Vicki look, remembered for the copy above.
+                    if let Some(p) = pieces.as_ref() {
+                        if let Ok(mut kept) = self.kept_pieces.lock() {
+                            if kept.len() != p.len() || kept.iter().zip(p).any(|(a, b)| a != b) {
+                                *kept = p.clone();
+                            }
+                        }
+                    }
                     return None;
                 }
                 // 0.10.0 (direction A): an outfit that would otherwise be replaced by Vicki's
@@ -1278,7 +1337,19 @@ impl Lead {
         unsafe { std::ptr::copy_nonoverlapping(last.as_ptr(), files as *mut u8, 12) };
         ask_files(self.number.load(Relaxed) as u32, files);
         let whole = look_pieces(files as u64).filter(|p| !p.is_empty())?;
-        Some(whole.into_iter().filter(|p| !BASE_SKIN_OFF.contains(&p.0)).collect())
+        let base: Pieces = whole.into_iter().filter(|p| !BASE_SKIN_OFF.contains(&p.0)).collect();
+        if let Ok(mut cached) = self.base_pieces.lock() {
+            *cached = base.clone();
+        }
+        Some(base)
+    }
+
+    /// Whether `pieces` hold Vicki's base skin's body (at least four of its pieces): such a look
+    /// already has a body to show, even if its variants differ from the worn look's.
+    fn has_vicki_body(&self, pieces: &[(u32, u32)]) -> bool {
+        let cached = self.base_pieces.lock().map(|b| b.clone()).unwrap_or_default();
+        let base = if cached.is_empty() { self.skin_pieces().unwrap_or_default() } else { cached };
+        !base.is_empty() && pieces.iter().filter(|p| base.contains(p)).count() >= 4
     }
 
     /// TEST, story garments: Vicki's base skin's pieces plus the garments of the game's outfit at
@@ -1294,12 +1365,43 @@ impl Lead {
             }
             return None;
         };
+        let kind = mem::u32(appearance as usize + 8).unwrap_or(0) & 0xf;
         let mut all = base.clone();
         for g in &sorted.garments {
             if !all.contains(g) {
                 all.push(*g);
             }
         }
+        // 0.10.2: keep the requested outfit's other pieces that are not Vicki's base skin's:
+        // fingernails and toenails, piercings, accessories the catalogue does not list (seen
+        // 2026-12-15 22:53:38: 41102f7b and 4f4a1246 of the story outfit were dropped, so the
+        // nails changed in a wardrobe never showed). Only for a composed outfit (kind 3), which
+        // already holds Vicki's body; a ready-made look of Lucia's (kind 4) has her face and
+        // body in its unlisted pieces and those must not come onto Vicki. Vicki's own base
+        // clothes stay out (`BASE_SKIN_OFF`), and a piece already in is not added twice.
+        let mut extras: Pieces = Vec::new();
+        if kind == 3 {
+            for piece in &sorted.unlisted {
+                if BASE_SKIN_OFF.contains(&piece.0) || all.contains(piece) {
+                    continue;
+                }
+                extras.push(*piece);
+                all.push(*piece);
+            }
+        }
+        let prev = {
+            let old = self.story_pieces.lock().map(|p| p.clone()).unwrap_or_default();
+            if !old.is_empty() {
+                old
+            } else {
+                let kept = self.kept_pieces.lock().map(|p| p.clone()).unwrap_or_default();
+                if !kept.is_empty() {
+                    kept
+                } else {
+                    self.wearing_pieces.lock().map(|p| p.clone()).unwrap_or_default()
+                }
+            }
+        };
         let c = composer();
         let mut out = Sixteen([0; 16]);
         let (place, blocks) = (Sixteen([0; 16]), [[0u8; 32]; 2]);
@@ -1388,15 +1490,20 @@ impl Lead {
         // SAFETY: the 16 bytes of ours for the made look, written on the game's own thread.
         unsafe { std::ptr::copy_nonoverlapping(out.0.as_ptr(), look as *mut u8, 12) };
         say(format_args!(
-            "{} wears: story garments: made look {:02x?} from Vicki's base skin ({} pieces) + {} garments = {} pieces, state {state:#x} (from outfit id {id:#010x} filed {filed:#010x})",
+            "{} wears: story garments: made look {:02x?} from Vicki's base skin ({} pieces) + {} garments + {} other pieces kept [{}] = {} pieces, state {state:#x} (from outfit id {id:#010x} filed {filed:#010x})",
             self.name,
             &out.0[..12],
             base.len(),
             sorted.garments.len(),
+            extras.len(),
+            shown(&extras),
             all.len()
         ));
         if let Ok(mut key) = self.story_key.lock() {
             *key = Some((id, filed));
+        }
+        if let Ok(mut old) = self.story_prev.lock() {
+            *old = prev;
         }
         if let Ok(mut held) = self.story_pieces.lock() {
             *held = all;

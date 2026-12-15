@@ -1,27 +1,34 @@
 # Extracts the fields we need from vicki-mod.log into a small report.
-# Usage: double-click extract-log.bat, or:
-#   powershell -NoProfile -ExecutionPolicy Bypass -File extract-log.ps1 [path-to-log]
-# The report is printed and also written as vicki-mod-report.txt beside the log.
+# Drag a log file onto extract-log.bat, or run:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File extract-log.ps1 "C:\path\vicki-mod.log"
+# Without an argument it looks for the newest vicki-mod*.log next to the script / in mods.
+# The report is written as vicki-mod-report.txt beside the log and printed on screen.
+
+param([Parameter(Position=0)][string]$Path = '')
 
 $ErrorActionPreference = 'Stop'
 
-param([string]$Log = '')
-
 function Find-Log {
     param([string]$Explicit)
-    if ($Explicit -and (Test-Path $Explicit)) { return (Resolve-Path $Explicit).Path }
+    if ($Explicit -and (Test-Path -LiteralPath $Explicit -PathType Leaf)) {
+        return (Resolve-Path -LiteralPath $Explicit).Path
+    }
+    if ($Explicit) {
+        Write-Host ("Log not found: " + $Explicit) -ForegroundColor Yellow
+    }
 
     $candidates = New-Object System.Collections.Generic.List[string]
-    $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+    $here = $PSScriptRoot
     $candidates.Add($here)
     $candidates.Add((Join-Path $here 'mods'))
-    $candidates.Add((Join-Path (Get-Location) 'mods'))
-    $candidates.Add((Join-Path $env:LOCALAPPDATA 'darner\mods'))
+    $candidates.Add((Join-Path (Get-Location).Path 'mods'))
+    $candidates.Add((Join-Path (Get-Location).Path '.'))
+    if ($env:LOCALAPPDATA) { $candidates.Add((Join-Path $env:LOCALAPPDATA 'darner\mods')) }
 
     $best = $null
     $bestTime = [datetime]::MinValue
     foreach ($dir in $candidates) {
-        if (-not (Test-Path $dir)) { continue }
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
         foreach ($f in Get-ChildItem -LiteralPath $dir -Filter 'vicki-mod*.log' -File -ErrorAction SilentlyContinue) {
             if ($f.LastWriteTime -gt $bestTime) { $best = $f.FullName; $bestTime = $f.LastWriteTime }
         }
@@ -29,22 +36,28 @@ function Find-Log {
     return $best
 }
 
-$logPath = Find-Log -Explicit $Log
-if (-not $logPath) {
-    Write-Host 'No vicki-mod.log found.' -ForegroundColor Yellow
-    Write-Host 'Checked: this script folder, its mods subfolder, .\mods, %LOCALAPPDATA%\darner\mods'
-    Write-Host 'Pass the log path as an argument: extract-log.ps1 "C:\path\vicki-mod.log"'
-    exit 1
+function Read-Lines {
+    param([string]$File)
+    try {
+        return @(Get-Content -LiteralPath $File -Encoding UTF8 -ErrorAction Stop)
+    } catch {
+        # The game may still hold the log open; read a copy instead.
+        $tmp = Join-Path $env:TEMP ('vicki-log-' + [guid]::NewGuid().ToString('N') + '.txt')
+        try {
+            Copy-Item -LiteralPath $File -Destination $tmp -Force
+            return @(Get-Content -LiteralPath $tmp -Encoding UTF8)
+        } finally {
+            if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+        }
+    }
 }
-
-$lines = Get-Content -LiteralPath $logPath
-Write-Host ("Log: {0}  ({1} lines, modified {2})" -f $logPath, $lines.Count, (Get-Item -LiteralPath $logPath).LastWriteTime)
 
 function Dedupe {
     param([string[]]$Lines, [int]$Cap)
     $seen = @{}
     $out = New-Object System.Collections.Generic.List[string]
     foreach ($l in $Lines) {
+        if ($null -eq $l) { continue }
         $k = $l.ToLowerInvariant()
         if (-not $seen.ContainsKey($k)) {
             $seen[$k] = $true
@@ -52,62 +65,103 @@ function Dedupe {
             if ($out.Count -ge $Cap) { break }
         }
     }
-    , $out.ToArray()
+    return ,$out.ToArray()
 }
 
-$header  = Dedupe ($lines | Where-Object { $_ -match 'game found at|Vicki Mod 0\.9|wears:|hook (?:placed|NOT placed|not placed)|stays off|metaped: accessor|signature check' }) 20
-$metaped = Dedupe ($lines | Where-Object { $_ -match '^metaped:' }) 30
-$skin    = Dedupe ($lines | Where-Object { $_ -match '^skin:' }) 30
-$decor   = Dedupe ($lines | Where-Object { $_ -match 'apply_decor call' }) 8
-$settings = Dedupe ($lines | Where-Object { $_ -match '^settings:' }) 6
-$body    = Dedupe ($lines | Where-Object { $_ -match '^body shape:' }) 10
+function Build-Report {
+    param([string]$LogPath, [string[]]$Lines)
 
-# Unique cat:item pairs across every metaped line, with how often each was seen.
-$counts = @{}
-foreach ($l in ($lines | Where-Object { $_ -match '^metaped:' })) {
-    if ($l -match 'comps=\d+ (.+)$') {
-        foreach ($tok in $Matches[1].Split(' ')) {
-            if ($tok -match '^[0-9a-fA-F]{8}:[0-9a-fA-F]{8}$') {
-                $k = $tok.ToLowerInvariant()
-                $counts[$k] = 1 + [int]$counts[$k]
+    $startup = Dedupe ($Lines | Where-Object { $_ -match 'game found at|Vicki Mod 0\.|wears:|hook (?:placed|NOT placed|not placed)|stays off|never looked|NOT found|signature|not 1\.0\.2\.1|menu ready|fault|the hooks were' }) 25
+    $pose    = Dedupe ($Lines | Where-Object { $_ -match '^pose:' }) 40
+    $metaped = Dedupe ($Lines | Where-Object { $_ -match '^metaped:' }) 30
+    $skin    = Dedupe ($Lines | Where-Object { $_ -match '^skin:' }) 30
+    $decor   = Dedupe ($Lines | Where-Object { $_ -match 'apply_decor' }) 8
+    $body    = Dedupe ($Lines | Where-Object { $_ -match '^body shape:|^body:' }) 45
+    $settings = Dedupe ($Lines | Where-Object { $_ -match '^settings:' }) 8
+    $menu    = Dedupe ($Lines | Where-Object { $_ -match '^menu:' }) 10
+
+    # Unique cat:item pairs across every metaped line, with how often each was seen.
+    $counts = @{}
+    foreach ($l in ($Lines | Where-Object { $_ -match '^metaped:' })) {
+        if ($l -match 'comps=\d+ (.+)$') {
+            foreach ($tok in $Matches[1].Split(' ')) {
+                $t = $tok.Trim()
+                if ($t -match '^[0-9a-fA-F]{8}:[0-9a-fA-F]{8}$') {
+                    $k = $t.ToLowerInvariant()
+                    $counts[$k] = 1 + [int]$counts[$k]
+                }
             }
         }
     }
+    $compList = @($counts.GetEnumerator() | Sort-Object Value -Descending | ForEach-Object { '{0} x{1}' -f $_.Key, $_.Value })
+
+    $report = New-Object System.Collections.Generic.List[string]
+    $report.Add('Vicki Mod log report - generated ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
+    $report.Add('Log: ' + $LogPath)
+    $report.Add('Lines: ' + $Lines.Count)
+    $report.Add('')
+
+    $report.Add('== startup / hooks ==')
+    if ($startup.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($startup) }
+    $report.Add('')
+
+    $report.Add('== pose (standing fix) ==')
+    if ($pose.Count -eq 0) { $report.Add('(none - log is from an older build or standing fix did not run)') } else { $report.AddRange($pose) }
+    $report.Add('')
+
+    $report.Add('== metaped (unique ped lines) ==')
+    if ($metaped.Count -eq 0) { $report.Add('(none - skin=diagnose may be off, or the log is from an older version)') } else { $report.AddRange($metaped) }
+    $report.Add('')
+
+    $report.Add('== unique components (cat:item, seen N times) ==')
+    if ($compList.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($compList) }
+    $report.Add('')
+
+    $report.Add('== skin ==')
+    if ($skin.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($skin) }
+    $report.Add('')
+
+    $report.Add('== apply_decor ==')
+    if ($decor.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($decor) }
+    $report.Add('')
+
+    $report.Add('== body shape / height ==')
+    if ($body.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($body) }
+    $report.Add('')
+
+    $report.Add('== settings ==')
+    if ($settings.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($settings) }
+    $report.Add('')
+
+    $report.Add('== menu ==')
+    if ($menu.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($menu) }
+    $report.Add('')
+
+    return ($report -join "`r`n")
 }
-$compList = ($counts.GetEnumerator() | Sort-Object Value -Descending | ForEach-Object { '{0} x{1}' -f $_.Key, $_.Value })
 
-$report = New-Object System.Collections.Generic.List[string]
-$report.Add('Vicki Mod log report — generated ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
-$report.Add('Log: ' + $logPath)
-$report.Add('')
-$report.Add('== startup ==')
-$report.AddRange($header)
-$report.Add('')
-$report.Add('== metaped (unique lines) ==')
-if ($metaped.Count -eq 0) { $report.Add('(none — skin=diagnose may be off, or the log is from an older version)') }
-else { $report.AddRange($metaped) }
-$report.Add('')
-$report.Add('== unique components (cat:item, seen N times) ==')
-if ($compList.Count -eq 0) { $report.Add('(none)') }
-else { $report.AddRange($compList) }
-$report.Add('')
-$report.Add('== skin ==')
-$report.AddRange($skin)
-$report.Add('')
-$report.Add('== apply_decor ==')
-if ($decor.Count -eq 0) { $report.Add('(none)') }
-else { $report.AddRange($decor) }
-$report.Add('')
-$report.Add('== settings ==')
-$report.AddRange($settings)
-$report.Add('')
-$report.Add('== body shape ==')
-$report.AddRange($body)
-$report.Add('')
+$logPath = Find-Log -Explicit $Path
+if (-not $logPath) {
+    Write-Host 'No vicki-mod.log found.' -ForegroundColor Yellow
+    Write-Host 'Drag vicki-mod.log onto extract-log.bat, or pass the path as an argument.'
+    exit 1
+}
 
-$text = $report -join "`r`n"
+$lines = Read-Lines -File $logPath
+$stamp = (Get-Item -LiteralPath $logPath).LastWriteTime
+Write-Host ("Log: {0}  ({1} lines, modified {2})" -f $logPath, $lines.Count, $stamp)
+
+$text = Build-Report -LogPath $logPath -Lines $lines
+
 $outPath = Join-Path (Split-Path -Parent $logPath) 'vicki-mod-report.txt'
-[System.IO.File]::WriteAllText($outPath, $text)
+try {
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($outPath, $text, $utf8NoBom)
+} catch {
+    $outPath = Join-Path $env:TEMP 'vicki-mod-report.txt'
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($outPath, $text, $utf8NoBom)
+}
 
 Write-Host ''
 Write-Host $text

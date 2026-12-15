@@ -1,9 +1,16 @@
 @echo off
-rem Double-click this to extract the needed fields from vicki-mod.log.
-rem The report is printed and saved as vicki-mod-report.txt beside the log.
+rem Drag vicki-mod.log (one or more files) onto this .bat file.
+rem A report named vicki-mod-report.txt is written next to each log.
 setlocal
-set "PS=%~dp0extract-log.ps1"
-if not exist "%PS%" (
+if "%~1"=="" (
+  echo Drag vicki-mod.log onto this .bat file to extract the report.
+  echo You can drag several files at once.
+  echo.
+  pause
+  exit /b 1
+)
+set "PS1=%~dp0extract-log.ps1"
+if not exist "%PS1%" (
   echo extract-log.ps1 not found next to this batch file.
   pause
   exit /b 1
@@ -14,6 +21,13 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-powershell -NoProfile -ExecutionPolicy Bypass -File "%PS%" %*
+
+:loop
+if "%~1"=="" goto done
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" "%~1"
+shift
+goto loop
+
+:done
 echo.
 pause

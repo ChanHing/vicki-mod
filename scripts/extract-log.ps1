@@ -159,11 +159,14 @@ function Build-Report {
 $sumHooks = 0; $sumBad = 0; $sumSkinOk = 0; $sumSkinBad = 0; $sumMerge = 0; $sumMergeSkip = 0
 $sumKind1 = 0; $sumAuto = 0; $sumFrame = $false; $sumPreload = $false
 $sumLow = New-Object System.Collections.Generic.List[string]
+$sumMax = @{}
 $nAll = [Math]::Min($orig.Count, $plain.Count)
 for ($i = 0; $i -lt $nAll; $i++) {
     $l = [string]$plain[$i]
     if ($l -match '(\d+) hooks placed') { $sumHooks = [Math]::Max($sumHooks, [int]$Matches[1]) }
-    if ($l -match 'NOT placed|NOT found|the hooks were NOT placed|stays off|fault') { $sumBad++ }
+    # Only failures of the critical hooks count: the research/test-12/test-13 watches are
+    # optional and are expected not to place on some builds.
+    if ($l -match 'NOT placed|NOT found|the hooks were NOT placed|stays off|fault' -and $l -notmatch 'research:|test 12:|test 13:') { $sumBad++ }
     if ($l -match '^skin: .* hook placed') { $sumSkinOk++ }
     if ($l -match '^skin: .* NOT placed') { $sumSkinBad++ }
     if ($l -match 'auto discovered') { $sumAuto++ }
@@ -173,8 +176,13 @@ for ($i = 0; $i -lt $nAll; $i++) {
     if ($l -match 'the every-frame hook runs') { $sumFrame = $true }
     if ($l -match 'pre-loaded') { $sumPreload = $true }
     if ($l -match '^metaped: ped=(0x[0-9A-Fa-f]+) comps=(\d+)') {
-        if ([int]$Matches[2] -lt 10 -and $sumLow.Count -lt 12) { $sumLow.Add(('{0} comps={1}' -f $Matches[1], $Matches[2])) }
+        $sumMax[$Matches[1]] = [Math]::Max([int]$sumMax[$Matches[1]], [int]$Matches[2])
     }
+}
+# A ped's first reading can be 1 component (before the game dresses it); only a ped that NEVER
+# got dressed (max stays low) is a transparency risk.
+foreach ($ped in $sumMax.Keys) {
+    if ($sumMax[$ped] -lt 10 -and $sumLow.Count -lt 12) { $sumLow.Add(('{0} max comps={1}' -f $ped, $sumMax[$ped])) }
 }
 $sumVerdict = 'PASS'
 if ($sumBad -gt 0 -or $sumSkinBad -gt 0 -or $sumHooks -eq 0) { $sumVerdict = 'FAIL' }

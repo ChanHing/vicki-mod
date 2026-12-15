@@ -51,8 +51,10 @@ const COLLECT_DECALS_PROLOGUE: &[u8] = &[
 /// decorated; collect_decals itself doesn't receive the ped. We use it to tag decals as
 /// Vicki's (when the ped is the local player) so diagnose/filter only touch her.
 const APPLY_DECOR: usize = 0x3745_230;
+// 1.0.2.1 in the field (log 2026-12-15) starts this routine with an extra
+// `push rbp` before the six pushes, so the seven-push prologue is checked as is.
 const APPLY_DECOR_PROLOGUE: &[u8] = &[
-    0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+    0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53,
 ];
 
 /// `{capacity, count, data}` as the game passes it to the composer; `data` points to `count`

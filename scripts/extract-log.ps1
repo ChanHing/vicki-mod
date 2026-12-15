@@ -52,6 +52,20 @@ function Read-Lines {
     }
 }
 
+# The log puts "YYYY-MM-DD HH:MM:SS.mmm  " in front of every line (a few header
+# lines have no stamp). Messages are matched on the unstamped text, while the
+# report keeps the original lines with their timestamps.
+function Strip-Stamp {
+    param([string[]]$Lines)
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($l in $Lines) {
+        if ($null -eq $l) { $out.Add(''); continue }
+        if ($l -match '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\s+(.*)$') { $out.Add($Matches[1]) }
+        else { $out.Add($l) }
+    }
+    return ,$out.ToArray()
+}
+
 function Dedupe {
     param([string[]]$Lines, [int]$Cap)
     $seen = @{}
@@ -68,21 +82,34 @@ function Dedupe {
     return ,$out.ToArray()
 }
 
+# Original (stamped) lines whose message matches $Pattern, deduplicated.
+function Pick {
+    param([string[]]$Orig, [string[]]$Plain, [string]$Pattern, [int]$Cap)
+    $picked = New-Object System.Collections.Generic.List[string]
+    for ($i = 0; $i -lt $Orig.Count; $i++) {
+        if ($Plain[$i] -match $Pattern) { $picked.Add($Orig[$i]) }
+    }
+    return Dedupe $picked.ToArray() $Cap
+}
+
 function Build-Report {
     param([string]$LogPath, [string[]]$Lines)
 
-    $startup = Dedupe ($Lines | Where-Object { $_ -match 'game found at|Vicki Mod 0\.|wears:|hook (?:placed|NOT placed|not placed)|stays off|never looked|NOT found|signature|not 1\.0\.2\.1|menu ready|fault|the hooks were' }) 25
-    $metaped = Dedupe ($Lines | Where-Object { $_ -match '^metaped:' }) 30
-    $skin    = Dedupe ($Lines | Where-Object { $_ -match '^skin:' }) 30
-    $decor   = Dedupe ($Lines | Where-Object { $_ -match 'apply_decor' }) 8
-    $body    = Dedupe ($Lines | Where-Object { $_ -match '^body shape:|^body:' }) 45
-    $settings = Dedupe ($Lines | Where-Object { $_ -match '^settings:' }) 8
-    $menu    = Dedupe ($Lines | Where-Object { $_ -match '^menu:' }) 10
+    $orig = @($Lines)
+    $plain = Strip-Stamp $orig
+
+    $startup = Pick $orig $plain 'game found at|Vicki Mod 0\.|wears:|hook (?:placed|NOT placed|not placed)|stays off|never looked|NOT found|signature|not 1\.0\.2\.1|menu ready|fault|the hooks were|settings:' 40
+    $metaped = Pick $orig $plain '^metaped:' 40
+    $skin    = Pick $orig $plain '^skin:' 40
+    $decor   = Pick $orig $plain 'apply_decor' 10
+    $body    = Pick $orig $plain '^body shape:|^body:' 60
+    $settings = Pick $orig $plain '^settings:' 10
+    $menu    = Pick $orig $plain '^menu:' 15
 
     # Unique cat:item pairs across every metaped line, with how often each was seen.
     $counts = @{}
-    foreach ($l in ($Lines | Where-Object { $_ -match '^metaped:' })) {
-        if ($l -match 'comps=\d+ (.+)$') {
+    for ($i = 0; $i -lt $plain.Count; $i++) {
+        if ($plain[$i] -match '^metaped:.*?comps=\d+ (.+)$') {
             foreach ($tok in $Matches[1].Split(' ')) {
                 $t = $tok.Trim()
                 if ($t -match '^[0-9a-fA-F]{8}:[0-9a-fA-F]{8}$') {
@@ -100,14 +127,16 @@ function Build-Report {
     $report.Add('Lines: ' + $Lines.Count)
     $report.Add('')
 
-    $report.Add('== startup / hooks ==')
+    $report.Add('== startup / hooks / settings ==')
     if ($startup.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($startup) }
     $report.Add('')
 
+    $report.Add('== body shape / sliders ==')
+    if ($body.Count -eq 0) { $report.Add('(none - body shape module did not log or is off)') } else { $report.AddRange($body) }
     $report.Add('')
 
     $report.Add('== metaped (unique ped lines) ==')
-    if ($metaped.Count -eq 0) { $report.Add('(none - skin=diagnose may be off, or the log is from an older version)') } else { $report.AddRange($metaped) }
+    if ($metaped.Count -eq 0) { $report.Add('(none - skin=diagnose may be off, or no ped components were read)') } else { $report.AddRange($metaped) }
     $report.Add('')
 
     $report.Add('== unique components (cat:item, seen N times) ==')
@@ -120,10 +149,6 @@ function Build-Report {
 
     $report.Add('== apply_decor ==')
     if ($decor.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($decor) }
-    $report.Add('')
-
-    $report.Add('== body shape / height ==')
-    if ($body.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($body) }
     $report.Add('')
 
     $report.Add('== settings ==')

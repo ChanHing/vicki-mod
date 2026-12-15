@@ -72,7 +72,6 @@ function Build-Report {
     param([string]$LogPath, [string[]]$Lines)
 
     $startup = Dedupe ($Lines | Where-Object { $_ -match 'game found at|Vicki Mod 0\.|wears:|hook (?:placed|NOT placed|not placed)|stays off|never looked|NOT found|signature|not 1\.0\.2\.1|menu ready|fault|the hooks were' }) 25
-    $pose    = Dedupe ($Lines | Where-Object { $_ -match '^pose:' }) 40
     $metaped = Dedupe ($Lines | Where-Object { $_ -match '^metaped:' }) 30
     $skin    = Dedupe ($Lines | Where-Object { $_ -match '^skin:' }) 30
     $decor   = Dedupe ($Lines | Where-Object { $_ -match 'apply_decor' }) 8
@@ -105,8 +104,6 @@ function Build-Report {
     if ($startup.Count -eq 0) { $report.Add('(none)') } else { $report.AddRange($startup) }
     $report.Add('')
 
-    $report.Add('== pose (standing fix) ==')
-    if ($pose.Count -eq 0) { $report.Add('(none - log is from an older build or standing fix did not run)') } else { $report.AddRange($pose) }
     $report.Add('')
 
     $report.Add('== metaped (unique ped lines) ==')

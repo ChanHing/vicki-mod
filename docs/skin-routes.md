@@ -1,5 +1,10 @@
 # Skin routes: removing Vicki's tattoos without losing her face
 
+> **Historical (0.10.4).** The skin module described here (`skin.rs`, the composition/decal
+> hooks and the mandy/filter/auto routes) was removed in 0.10.4: Vicki's tattoos live in the
+> game's native layers, so no mod-side route could remove them. This file is kept for the
+> investigation and the findings.
+
 Vicki has tattoos baked into her skin overlays. The user wants them gone but wants her to stay
 Vicki — her face, freckles, hair, body shape and story outfits must all remain. Two independent
 routes are implemented in `skin.rs`, plus a diagnose mode to make route B precise. All are ported

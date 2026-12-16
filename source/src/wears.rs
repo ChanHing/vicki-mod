@@ -1421,7 +1421,14 @@ impl Lead {
                     }
                 }
                 let has_body = pieces.as_ref().is_some_and(|p| self.has_vicki_body(p));
-                let lean = pieces.as_ref().is_some_and(|p| sort_story(p).garments.is_empty());
+                // 0.10.8: a composed look that is only Vicki's base skin (plus pieces already
+                // in it) is left to the game as it is. Anything else — a wardrobe/shop or bike
+                // outfit whose clothes are not in our catalogue (Kerosene's newer pieces, seen
+                // 2026-12-16 23:28: the 44-piece 0x42de0674 with 4 pieces in no list), a mask,
+                // a nail or a colour — carries extra pieces; before this, looks without a
+                // listed garment were left as they were and showed the default skin. They are
+                // merged onto Vicki's base skin instead, extras kept.
+                let base_only = pieces.as_ref().is_some_and(|p| self.only_vicki_base(p));
                 let bodiless = pieces.is_some() && of > 0 && !hers && !has_body && held * 3 < of * 2;
                 let mut through = match mode {
                     Wardrobe::On => !bodiless,
@@ -1431,10 +1438,10 @@ impl Lead {
                 // the exact-pair count against the worn look called it bodiless when only a
                 // variant differed (seen 2026-12-15 21:53:31: a 37-piece look with 0c517518's
                 // variant c9da2588 and 1016725b was replaced by the worn look, so the change
-                // did not show). One without garments (nails, a piercing, a colour) is left to
-                // the game as it is; one with garments is still merged (kept extras below).
+                // did not show). 0.10.8: only a pure base-skin look is left as it is now; a
+                // look with extras is merged (extras kept and variants overridden below).
                 if story && mode == Wardrobe::Auto && !hers && has_body {
-                    through = lean;
+                    through = base_only;
                 }
                 // 0.10.2: while a story outfit is merged, the game copies the look worn before it
                 // onto a cutscene double (seen 2026-12-15 22:53:39: ped 0x100033300 got the old
@@ -1635,7 +1642,10 @@ impl Lead {
                 shown(&sorted.unlisted)
             ));
         }
-        if sorted.garments.is_empty() {
+        // 0.10.8: an outfit on Vicki's own body with no piece in our garment list (the
+        // clothes are Kerosene's or newer than the catalogue) is still merged when it carries
+        // her base body: story_made keeps its unlisted pieces as extras.
+        if sorted.garments.is_empty() && !self.carries_vicki_body(pieces) {
             if story_once(id, filed, 6) {
                 say(format_args!("{} wears: story garments: outfit id {id:#010x} filed {filed:#010x} has no garments: not merged, the worn look is put on", self.name));
             }
@@ -1743,6 +1753,13 @@ impl Lead {
         !base.is_empty() && pieces.iter().filter(|p| base.contains(p)).count() * 2 >= base.len()
     }
 
+    /// 0.10.8: whether every piece of `pieces` is in Vicki's base skin (or the base skin's
+    /// left-out clothes): a composed look that brings nothing of its own, left as it is.
+    fn only_vicki_base(&self, pieces: &[(u32, u32)]) -> bool {
+        let base = self.vicki_body_pieces();
+        !base.is_empty() && pieces.iter().all(|p| base.contains(p) || BASE_SKIN_OFF.contains(&p.0))
+    }
+
     /// TEST, story garments: Vicki's base skin's pieces plus the garments of the game's outfit at
     /// `appearance`, put together by the game's composer in a state of ours, as `base_skin` does
     /// (the same steps, a state of its own). Kept for that outfit until a session starts. The made
@@ -1773,7 +1790,13 @@ impl Lead {
         let mut extras: Pieces = Vec::new();
         if kind == 3 {
             for piece in &sorted.unlisted {
-                if BASE_SKIN_OFF.contains(&piece.0) || all.contains(piece) {
+                if BASE_SKIN_OFF.contains(&piece.0) {
+                    continue;
+                }
+                // 0.10.8: the same component in another variant (a hair colour, a layer) wins
+                // in place; a piece already in is not added twice.
+                if let Some(held) = all.iter_mut().find(|p| p.0 == piece.0) {
+                    *held = *piece;
                     continue;
                 }
                 extras.push(*piece);

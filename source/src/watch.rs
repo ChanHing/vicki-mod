@@ -898,10 +898,6 @@ fn routine_entered(id: usize, regs: &Regs) {
     let sp = std::ptr::addr_of!(regs.ret) as usize;
     let slot = |k: usize| mem::u64(sp + k * 8).unwrap_or(0);
     let (rcx, rdx, r8, r9) = (regs.rcx, regs.rdx, regs.r8, regs.r9);
-    if id == 14 {
-        // Test 20: the fix acts at this routine's way out and needs what it was asked.
-        crate::wears::fill_entered(rcx, rdx as u32, r8 as u8);
-    }
     let caller = regs.ret.wrapping_sub(BASE.load(Relaxed) as u64) as u32;
     // What makes two calls of a routine the same kind, besides the caller.
     let (a, b) = match id {

@@ -107,7 +107,14 @@ const INSIST_DONE: bool = false;
 type Pieces = Vec<(u32, u32)>;
 /// The pieces of the looks read this session, by look id and filed hash. Emptied when a
 /// session starts.
+/// The pieces of every look read this session, kept by look id and filed hash. 0.10.4: an LRU
+/// (the front the most recently read, the back the oldest) of [`PIECES_SEEN_MAX`] entries: a
+/// session with many different looks (driving past NPCs, cutscene doubles) used to fill the
+/// old fixed list and then read every look anew on the game's own composer lock.
 static PIECES_SEEN: Mutex<Vec<((u32, u32), Option<Pieces>)>> = Mutex::new(Vec::new());
+/// 0.10.4: how many looks' pieces are kept (the old list stopped inserting at 4096 and then
+/// never read a look again without a composer round trip on the game's lock).
+const PIECES_SEEN_MAX: usize = 8192;
 /// Every look's files of the character a lead wears, pre-loaded once in `take()`, so a later
 /// outfit switch is a pointer swap, not a `load_look()` disk read on the game's main thread.
 /// Populated in `take()` (once, when a character is taken); cleared and refilled on the next
@@ -1676,7 +1683,7 @@ fn lucias_body(pieces: &[(u32, u32)]) -> bool {
     pieces.iter().any(|(component, _)| LUCIA_BODY.contains(component))
 }
 
-/// Whether every one of `pieces` is in an outfit read this session that holds Lucia's own body:
+/// Whether every one of `pieces` is in a look read recently that holds Lucia's own body:
 /// a part of her own outfit (her head alone, for one), not an outfit made as someone else.
 fn part_of_hers(pieces: &[(u32, u32)]) -> bool {
     let Ok(seen) = PIECES_SEEN.lock() else {
@@ -1699,9 +1706,13 @@ fn look_pieces(asked: u64) -> Option<Pieces> {
     let (Some(id), Some(filed)) = (mem::u32(asked as usize), mem::u32(asked as usize + 4)) else {
         return None;
     };
-    if let Ok(seen) = PIECES_SEEN.lock() {
-        if let Some((_, pieces)) = seen.iter().find(|s| s.0 == (id, filed)) {
-            return pieces.clone();
+    if let Ok(mut seen) = PIECES_SEEN.lock() {
+        if let Some(pos) = seen.iter().position(|s| s.0 == (id, filed)) {
+            // Read again: to the front (the most recently read), so the oldest falls out first.
+            let entry = seen.swap_remove(pos);
+            let pieces = entry.1.clone();
+            seen.insert(0, entry);
+            return pieces;
         }
     }
     type Alloc = unsafe extern "C" fn(*mut u32, *mut u8, u8);
@@ -1754,9 +1765,10 @@ fn look_pieces(asked: u64) -> Option<Pieces> {
         }
     ));
     if let Ok(mut seen) = PIECES_SEEN.lock() {
-        if seen.len() < 4096 {
-            seen.push(((id, filed), pieces.clone()));
+        if seen.len() >= PIECES_SEEN_MAX {
+            seen.pop();
         }
+        seen.insert(0, ((id, filed), pieces.clone()));
     }
     pieces
 }
@@ -1863,7 +1875,6 @@ unsafe extern "C" fn outfit_entered(regs: *mut Regs) {
         return;
     };
     let wearing = lead.wearing();
-    game_view_at_dress(lead, regs.rdx);
     match lead.worn(regs.rdx) {
         // TEST, story garments: our made look. Its files are not asked for (`files_this_session`
         // would ask for them: the Darner crash path).
@@ -2107,6 +2118,12 @@ fn state_items(entry: usize) -> Pieces {
 
 unsafe extern "C" fn state_finished(regs: *mut Regs) {
     let regs = unsafe { &*regs };
+    // 0.10.4: `research` only. Said and traversed nothing otherwise (this hook used to take the
+    // game's composer lock on every state the game finished — driving, with NPCs changing
+    // outfits, put it on the game's main thread many times a second).
+    if !settings::research() {
+        return;
+    }
     let handle = regs.rcx as u32;
     let c = composer();
     // SAFETY: the game's own getter for a state's entry, under the game's lock for its composer.
@@ -2167,155 +2184,24 @@ static MERGES_SAID: AtomicU64 = AtomicU64::new(0);
 
 unsafe extern "C" fn states_merged(regs: *mut Regs) {
     let regs = unsafe { &*regs };
+    // 0.10.4: `research` only, as `state_finished` above.
+    if !settings::research() {
+        return;
+    }
     let count = mem::u32(regs.rdx as usize + 4).unwrap_or(0).min(8) as usize;
     let at = mem::u64(regs.rdx as usize + 8).unwrap_or(0) as usize;
     let ids: Vec<u32> = (0..count).filter_map(|i| mem::u32(at + i * 4)).collect();
     fit_states(regs.rcx as u32, regs.ret, &ids, "merge");
 }
 
-/// TEST 20 (2026-12-08): the root of the fight, as the watch of test 19 showed it on the
-/// reported save. A script keeps a lead's outfit in order by asking the game what the PED wears
-/// (`0x1ad8e10`, "fill a state from a ped": the body's pieces, the clothes, or both), adding
-/// what it wants on top (there: Lucia's pendant), dressing the lead, and asking again. The mod
-/// draws the character's look in place of what the game put on, so the answer never held the
-/// pendant and the script went round without end, 2.5 times a second.
-///
-/// The fix tried here: the game is told what it put on. For a lead who wears a character with
-/// the wardrobe OFF, the outfit the game last dressed them in is kept (`GAME_VIEW`: the body's
-/// pieces and the clothes), and when the game fills a state from that lead's ped, the state is
-/// given that outfit in place of the drawn one. The game's own states are no longer touched.
-const TEST_20: bool = false;
-/// Per lead: what the game last dressed them in, as (the body's pieces, the clothes).
-static GAME_VIEW: Mutex<[Option<(Pieces, Pieces)>; 2]> = Mutex::new([None, None]);
-/// The base (body) pieces a state was put together from, by the new state's handle.
-static COMPOSED_FROM: Mutex<Vec<(u32, Pieces)>> = Mutex::new(Vec::new());
-/// Per lead: the body's pieces of the state the game is about to dress them from.
-static PENDING_BODY: Mutex<[Option<Pieces>; 2]> = Mutex::new([None, None]);
-/// A fill of a state from a ped that has begun: (OS thread, ped, state, mode).
-static FILLS: Mutex<Vec<(u32, u64, u32, u8)>> = Mutex::new(Vec::new());
-static VIEW_SAID: AtomicU64 = AtomicU64::new(0);
-/// The fill routine's way out: its pops before the `ret` (the result is in `al` by then).
-#[allow(dead_code)]
-const FILL_EXIT: usize = 0x01ad_9133;
-#[allow(dead_code)]
-const FILL_EXIT_BYTES: [u8; 6] = [0x5B, 0x5D, 0x5F, 0x5E, 0x41, 0x5C];
-
-/// The pieces of the state `handle` as it stands (none when it names no state).
-#[allow(dead_code)]
-fn items_of_state(handle: u32) -> Pieces {
-    let c = composer();
-    // SAFETY: the game's own getter for a state's entry, under the game's lock for its composer.
-    let entry = unsafe {
-        (c.lock)(c.the_lock);
-        let entry = (c.entry_of)(handle) as usize;
-        (c.unlock)(c.the_lock);
-        entry
-    };
-    if entry < 0x1_0000 { Vec::new() } else { state_items(entry) }
-}
-
-/// The game is about to dress `lead` from the state `handle`: which of its pieces are the
-/// body's is kept for the dress that follows.
-fn game_view_pending(lead: &Lead, handle: u32) {
-    let base = COMPOSED_FROM.lock().ok().and_then(|mut from| from.iter().position(|f| f.0 == handle).map(|i| from.remove(i).1));
-    if let Ok(mut pending) = PENDING_BODY.lock() {
-        pending[lead.index] = base;
-    }
-}
-
-/// The game dresses `lead` in the look at `appearance`: that is the game's view of what they
-/// wear from now on. A look that was not put together from pieces, or of which it is not known
-/// which pieces are the body's, leaves no view (the game is then told what is drawn, as before).
-fn game_view_at_dress(lead: &Lead, appearance: u64) {
-    // The mod's own dressing of the lead (a look picked in the menu) is not the game's doing.
-    if IN_TICK.load(Relaxed) || appearance == lead.look.load(Relaxed) as u64 {
-        return;
-    }
-    let composed = mem::u8(appearance as usize + 8).is_some_and(|k| k & 0xf == 3);
-    let pieces = if composed { look_pieces(appearance) } else { None };
-    let pending = PENDING_BODY.lock().ok().and_then(|mut p| p[lead.index].take());
-    let Ok(mut view) = GAME_VIEW.lock() else { return };
-    let body = pending.or_else(|| view[lead.index].as_ref().map(|v| v.0.clone()));
-    view[lead.index] = match (pieces, body) {
-        (Some(pieces), Some(body)) => {
-            let flagged: Pieces = pieces.iter().filter(|p| body.contains(p)).copied().collect();
-            let clothes: Pieces = pieces.iter().filter(|p| !body.contains(p)).copied().collect();
-            if VIEW_SAID.fetch_add(1, Relaxed) < 60 {
-                say(format_args!("{}: what the game has put on them is kept: {} body pieces, clothes: {}", lead.name, flagged.len(), shown(&clothes)));
-            }
-            Some((flagged, clothes))
-        }
-        _ => None,
-    };
-}
-
-/// From the watch's hook at the entry of "fill a state from a ped": kept for the way out.
-pub fn fill_entered(ped: u64, state: u32, mode: u8) {
-    // SAFETY: no arguments.
-    let me = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
-    if let Ok(mut fills) = FILLS.lock() {
-        fills.retain(|f| f.0 != me);
-        if fills.len() < 32 {
-            fills.push((me, ped, state, mode));
-        }
-    }
-}
-
-/// At the way out of "fill a state from a ped": for a lead who wears a character with the
-/// wardrobe OFF, the state is given what the game last put on the lead, in place of what the
-/// mod draws (mode 0: the body's pieces, 1: the clothes, 2: both).
-#[allow(dead_code)]
-unsafe extern "C" fn fill_left(regs: *mut Regs) {
-    let regs = unsafe { &*regs };
-    // SAFETY: no arguments.
-    let me = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
-    let Some((_, ped, state, mode)) = FILLS.lock().ok().and_then(|mut fills| fills.iter().position(|f| f.0 == me).map(|i| fills.swap_remove(i))) else {
-        return;
-    };
-    if !TEST_20 || regs.rax & 0xff == 0 || ped < 0x1_0000 || settings::restore() {
-        return;
-    }
-    let Some(lead) = mem::u64(ped as usize + 0x20).and_then(lead_of_record) else { return };
-    if !lead.known() || !lead.wearing() || settings::wardrobe(lead.index) != Wardrobe::Off {
-        return;
-    }
-    let Some((body, clothes)) = GAME_VIEW.lock().ok().and_then(|v| v[lead.index].clone()) else { return };
-    let want: Pieces = match mode {
-        0 => body,
-        1 => clothes,
-        _ => body.into_iter().chain(clothes).collect(),
-    };
-    let drawn = items_of_state(state);
-    if drawn.len() == want.len() && drawn.iter().all(|p| want.contains(p)) {
-        return;
-    }
-    let c = composer();
-    // SAFETY: the game's own routines to empty a state and to add a piece to it; the state is
-    // one the game has just emptied and filled itself, so it is open for both.
-    unsafe {
-        (c.clear)(state);
-        for piece in &want {
-            let pair = [piece.0, piece.1];
-            (c.add)(pair.as_ptr(), state, 0, 0);
-        }
-    }
-    let n = VIEW_SAID.fetch_add(1, Relaxed);
-    if n < 60 || n % 1000 == 0 {
-        let now = items_of_state(state);
-        say(format_args!(
-            "{}: the game asks what they wear (mode {mode}, state {state:#x}): told what the game put on them, {} pieces, in place of the {} drawn; not drawn: [{}]; drawn and not told: [{}]",
-            lead.name,
-            now.len(),
-            drawn.len(),
-            shown(&now.iter().filter(|p| !drawn.contains(p)).copied().collect::<Pieces>()),
-            shown(&drawn.iter().filter(|p| !now.contains(p)).copied().collect::<Pieces>())
-        ));
-    }
-}
+/// 0.10.4: the whole TEST 20 chain is gone — `GAME_VIEW`, `COMPOSED_FROM`, `PENDING_BODY`,
+/// `FILLS`, `VIEW_SAID`, the "fill a state from a ped" pair, and the rewrite of the states in
+/// `fit_states` (the wardrobe-OFF fix never shipped on: `TEST_20` was false from the day it was
+/// written). The state hooks stay placed; with `research` off they do nothing at all.
 
 /// The states the game is about to put the state `new` together from (`ids`: the first is the
-/// base, the others are laid over it), made to give the look a lead wears with the wardrobe
-/// OFF; see `states_merged`. `what` names the routine in the log, `ret` its caller.
+/// base, the others are laid over it), for the log only (`research`); see `states_merged`.
+/// `what` names the routine in the log, `ret` its caller.
 fn fit_states(new: u32, ret: u64, ids: &[u32], what: &str) {
     if ids.is_empty() {
         return;
@@ -2347,91 +2233,8 @@ fn fit_states(new: u32, ret: u64, ids: &[u32], what: &str) {
     if settings::restore() || base.is_empty() {
         return;
     }
-    // TEST 20: which pieces of the state being put together are the body's (the base's).
-    if let Ok(mut from) = COMPOSED_FROM.lock() {
-        from.retain(|f| f.0 != new);
-        if from.len() >= 16 {
-            from.remove(0);
-        }
-        from.push((new, base.clone()));
-    }
-    if TEST_20 {
-        // The states are left as the game has them (tests 12 to 18 rewrote them here).
-        return;
-    }
-    // Where the worn look's pieces go that the base lacks: the first state laid over it, or
-    // the base itself when it is the only one.
-    let over = *ids.get(1).unwrap_or(&ids[0]);
-    // Test 14: test 13 never acted. The base in the reported save is one fixed state of 28
-    // pieces (the body: all of them pieces of the worn look), and the other state holds the
-    // clothes she has on plus what the script added (Lucia's pendant where Vicki's was). So:
-    // when every piece of the base is a piece of the look a lead wears with the wardrobe OFF,
-    // the other states are emptied and the first of them is given the worn look's remaining
-    // pieces. Base and items together are then the look picked in F5, piece for piece.
-    for lead in &LEADS {
-        if !lead.known() || !lead.wearing() || (settings::wardrobe(lead.index) != Wardrobe::Off && !lead.body_theirs()) {
-            continue;
-        }
-        let worn: Pieces = lead.wearing_pieces.lock().map(|p| p.clone()).unwrap_or_default();
-        // Test 15: test 14 held for the look the save was loaded in and no other: the base is
-        // the body AND hair of that look (after look 1 was picked it still held look 0's bun
-        // 49ac91c5 and 4ddc4266, which look 1 has not), so it was no longer part of the worn
-        // look. Now: a base of which two thirds or more are pieces of the worn look is this
-        // lead's. If it is not part of the worn look, the base state itself is emptied and
-        // given the whole worn look (the game lets a state that is not composed be changed);
-        // the other states are emptied; the first of them gets what the base then still lacks.
-        let held = base.iter().filter(|p| worn.contains(p)).count();
-        if worn.is_empty() || held * 3 < base.len() * 2 {
-            continue;
-        }
-        let before: Vec<usize> = ids[1..].iter().map(|id| items_of(*id).len()).collect();
-        let stale = held != base.len();
-        // Test 17: from here until the next such state, pieces the game adds to the new state
-        // by itself are kept to those of the worn look (`piece_added`).
-        NEUTRAL[0].store(worn[0].0, Relaxed);
-        NEUTRAL[1].store(worn[0].1, Relaxed);
-        KEPT_STATE.store(u64::from(new) | ((lead.index as u64 + 1) << 32), Relaxed);
-        // SAFETY: the game's own routines to empty a state and to add a piece to it, as the
-        // base skin uses them; each takes the composer's lock itself. A state already composed
-        // is left as it is by both (seen in the counts written below).
-        let base_now = unsafe {
-            if stale {
-                (c.clear)(ids[0]);
-                for piece in &worn {
-                    let pair = [piece.0, piece.1];
-                    (c.add)(pair.as_ptr(), ids[0], 0, 0);
-                }
-            }
-            for id in &ids[1..] {
-                (c.clear)(*id);
-            }
-            let base_now = items_of(ids[0]);
-            for piece in worn.iter().filter(|p| !base_now.contains(p)) {
-                let pair = [piece.0, piece.1];
-                (c.add)(pair.as_ptr(), over, 0, 0);
-            }
-            base_now
-        };
-        if said {
-            let after = items_of(over);
-            let odd: Pieces = base_now.iter().filter(|p| !worn.contains(p)).copied().collect();
-            say(format_args!(
-                "{} wears: the wardrobe is OFF and this is their body ({held} of the base's {} pieces are the worn look's){}: the base {:#x} now holds {} pieces ({} of them not the worn look's: {}); state {:#x} held {:?} items and now holds {}: {}",
-                lead.name,
-                base.len(),
-                if stale { "; the base was of another look and is given the worn one" } else { "" },
-                ids[0],
-                base_now.len(),
-                odd.len(),
-                shown(&odd),
-                over,
-                before,
-                after.len(),
-                shown(&after)
-            ));
-        }
-        break;
-    }
+    // 0.10.4: what follows was the TEST 20 rewrite of the states (the wardrobe-OFF fix): dead
+    // code from the day it was written (`TEST_20` false). Only the log line above ships now.
 }
 
 /// TEST 12: the game dresses a ped from a state (`rcx` the ped, `edx` the state's handle): which
@@ -2441,10 +2244,13 @@ unsafe extern "C" fn state_put_on(regs: *mut Regs) {
     if regs.rcx < 0x1_0000 {
         return;
     }
+    // 0.10.4: `research` only, as `state_finished` above.
+    if !settings::research() {
+        return;
+    }
     let Some(lead) = mem::u64(regs.rcx as usize + 0x20).and_then(lead_of_record) else {
         return;
     };
-    game_view_pending(lead, regs.rdx as u32);
     if FROM_STATE_SAID.load(Relaxed) >= 200 {
         return;
     }
@@ -2780,17 +2586,6 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
     MERGES_SAID.store(0, Relaxed);
     KEPT_OUT_SAID.store(0, Relaxed);
     KEPT_STATE.store(0, Relaxed);
-    // Test 20: what the game put on the leads went with the session before.
-    if let Ok(mut view) = GAME_VIEW.lock() {
-        *view = [None, None];
-    }
-    if let Ok(mut pending) = PENDING_BODY.lock() {
-        *pending = [None, None];
-    }
-    if let Ok(mut from) = COMPOSED_FROM.lock() {
-        from.clear();
-    }
-    VIEW_SAID.store(0, Relaxed);
     for lead in &LEADS {
         // Asked for at once, and again when the lead's ped is built (`files_this_session`):
         // the game puts the save's outfit together from what is loaded by then.

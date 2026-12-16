@@ -160,7 +160,7 @@ pub fn remote_run() {
         return;
     }
     REMOTE_ON.store(true, Relaxed);
-    crate::log("remote control: ON (autotest.on stands beside the DLL); the file vicki-mod.keys is carried out");
+    crate::log_part(crate::Part::Remote, "remote control: ON (autotest.on stands beside the DLL); the file vicki-mod.keys is carried out");
     let file = path.with_file_name("vicki-mod.keys");
     let sleep = |ms: u64| std::thread::sleep(std::time::Duration::from_millis(ms));
     loop {
@@ -177,7 +177,12 @@ pub fn remote_run() {
             }
             if what == "dump" {
                 crate::watch::dump();
-                crate::log("remote control: dump");
+                crate::log_part(crate::Part::Remote, "remote control: dump");
+                continue;
+            }
+            if what == "state" || what == "snapshot" {
+                crate::wears::debug_snapshot("remote control");
+                crate::log_part(crate::Part::Remote, "remote control: state");
                 continue;
             }
             let (mut pad, mut keys) = (0u32, Vec::new());
@@ -190,7 +195,7 @@ pub fn remote_run() {
                 }
             }
             if unknown {
-                crate::log(&format!("remote control: not understood: {line}"));
+                crate::log_part(crate::Part::Remote, &format!("remote control: not understood: {line}"));
                 continue;
             }
             let ms = ms.unwrap_or(300).min(60_000);
@@ -206,7 +211,7 @@ pub fn remote_run() {
                 k.clear();
             }
             REMOTE_CHANGES.fetch_add(1, Relaxed);
-            crate::log(&format!("remote control: {what} held {ms} ms (the pad was read {} times meanwhile)", REMOTE_POLLS.load(Relaxed).wrapping_sub(polls)));
+            crate::log_part(crate::Part::Remote, &format!("remote control: {what} held {ms} ms (the pad was read {} times meanwhile)", REMOTE_POLLS.load(Relaxed).wrapping_sub(polls)));
             sleep(150);
         }
     }

@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Wardrobe {
@@ -202,6 +202,10 @@ static STORY_GARMENTS_FILES: AtomicBool = AtomicBool::new(false);
 /// debugging a wardrobe merge. `fit_states` and the "fill a state from a ped" pair are gone
 /// with the wardrobe OFF fix they served (TEST_20, never shipped on).
 static RESEARCH: AtomicBool = AtomicBool::new(false);
+/// 0.10.6 (from the beautyLu analysis: model streaming wait with a timeout): how long a lead's
+/// model, the character's model or the local player's ped may still be streaming in before the
+/// bounded wait gives up and the game's own look is left alone. 0 turns the wait off.
+static MODEL_WAIT_MS: AtomicU64 = AtomicU64::new(3000);
 /// Whether Lucia has ever played as another character with this settings file. Only then does
 /// the mod give her her own look back when she is herself again (`wears::Lead::worn`, "the way
 /// back"). Before alpha 1.3.1 that ran for everyone, also with nothing chosen yet: a report of
@@ -380,11 +384,17 @@ pub fn research() -> bool {
     RESEARCH.load(Relaxed)
 }
 
+/// 0.10.6: bounded wait for a model or ped to stream in, in milliseconds (0: off).
+pub fn model_wait_ms() -> u64 {
+    MODEL_WAIT_MS.load(Relaxed)
+}
+
 /// The format version of `vicki-mod.ini`. Bumped whenever a default changes in a way an old
 /// file would silently override. 3 = the body-shape sliders were removed (Kerosene's Body
 /// Shape owns the fat/muscle/size controls); 4 = the skin module was removed (the tattoos
-/// live in the game's native layers); old files are rewritten once without those keys.
-const INI_VERSION: u32 = 4;
+/// live in the game's native layers); 5 = the bounded model wait (`model_wait_ms`) is written.
+/// Old files are rewritten once without those keys.
+const INI_VERSION: u32 = 5;
 
 const HEAD: &str = "\
 ; The Vicki Mod. Read again while the game runs: a saved change takes effect in about a second,
@@ -409,6 +419,8 @@ const HEAD: &str = "\
 ; story_garments_files: leave off (a test switch).
 ; research: off (default), the state hooks (finish-a-state, merge-states, dress-from-state)
 ;   stay placed but do nothing; on, they log what the game puts together and from which state.
+; model_wait_ms: 3000 (default), how long (0-10000 ms) a lead, character or player model that is
+;   still streaming in is waited for; 0 turns the bounded wait off.
 ";
 
 pub fn file() -> Option<PathBuf> {
@@ -418,7 +430,7 @@ pub fn file() -> Option<PathBuf> {
 fn text_now() -> String {
     let head: String = HEAD.lines().map(|l| format!("{l}\r\n")).collect();
     format!(
-        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nstory_garments_files = {}\r\nresearch = {}\r\nini_version = {}\r\n",
+        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nstory_garments_files = {}\r\nresearch = {}\r\nmodel_wait_ms = {}\r\nini_version = {}\r\n",
         if restore() { "off" } else { "on" },
         menu_key_name(),
         character(0).id,
@@ -440,13 +452,14 @@ fn text_now() -> String {
         if story_garments() { "on" } else { "off" },
         if story_garments_files() { "on" } else { "off" },
         if research() { "on" } else { "off" },
+        model_wait_ms(),
         INI_VERSION,
     )
 }
 
-fn summary() -> String {
+pub(crate) fn summary() -> String {
     format!(
-        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, story garments' files {}, research {}, menu key {}",
+        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, story garments' files {}, research {}, model wait {} ms, menu key {}",
         if restore() { "OFF" } else { "ON" },
         character(0).name,
         look(0),
@@ -458,6 +471,7 @@ fn summary() -> String {
         if story_garments() { "ON" } else { "OFF" },
         if story_garments_files() { "ON" } else { "OFF" },
         if research() { "ON" } else { "OFF" },
+        model_wait_ms(),
         menu_key_name()
     )
 }
@@ -508,6 +522,11 @@ pub fn reload() -> Option<String> {
             "story_garments" => STORY_GARMENTS.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
             "story_garments_files" => STORY_GARMENTS_FILES.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
             "research" => RESEARCH.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
+            "model_wait_ms" => {
+                if let Ok(ms) = v.parse::<u64>() {
+                    MODEL_WAIT_MS.store(ms.min(10_000), Relaxed);
+                }
+            }
             "menu_key" => {
                 if let Some(k) = parse_menu_key(&v) {
                     MENU_KEY.store(k, Relaxed);

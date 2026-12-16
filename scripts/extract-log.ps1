@@ -121,22 +121,32 @@ function Build-Report {
     $plain = [string[]](Strip-Stamp -Lines $orig)
 
     $startup  = [string[]](Pick -Orig $orig -Plain $plain -Pattern 'game found at|Vicki Mod 0\.|hook (?:placed|NOT placed|not placed)|stays off|never looked|NOT found|signature|not 1\.0\.2\.1|menu ready|fault|the hooks were|hooks placed|every-frame hook runs|pre-loaded' -Cap 60)
-    $settings = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^settings:' -Cap 10)
-    $menu     = [string[]](Pick -Orig $orig -Plain $plain -Pattern '^menu:' -Cap 15)
+    $settings = [string[]](Pick -Orig $orig -Plain $plain -Pattern '(?:^|\]\s+)settings:' -Cap 10)
+    $menu     = [string[]](Pick -Orig $orig -Plain $plain -Pattern '(?:^|\]\s+)menu:' -Cap 15)
 
     # 0.10.0: outfit / wardrobe-merge lines (Kerosene Wardrobe, game wardrobe, story outfits).
     $outfitAll = New-Object System.Collections.Generic.List[string]
     $n2 = [Math]::Min($orig.Count, $plain.Count)
     for ($i = 0; $i -lt $n2; $i++) {
-        if ($plain[$i] -match 'story garments:|wears:|^finish:|pieces of look|hooks placed|every-frame hook runs') { $outfitAll.Add([string]$orig[$i]) }
+        if ($plain[$i] -match 'story garments:|wears:|(?:^|\]\s+)finish:|pieces of look|hooks placed|every-frame hook runs') { $outfitAll.Add([string]$orig[$i]) }
     }
     $outfit = New-Object System.Collections.Generic.List[string]
     $startO = [Math]::Max(0, $outfitAll.Count - 100)
     for ($i = $startO; $i -lt $outfitAll.Count; $i++) { $outfit.Add([string]$outfitAll[$i]) }
 
+    # 0.10.6: partitioned waits, redirect-rule changes and debug snapshots (the [tag] prefix).
+    $eventsAll = New-Object System.Collections.Generic.List[string]
+    for ($i = 0; $i -lt $n2; $i++) {
+        if ($plain[$i] -match '^\[(wait|redirect|debug)\]') { $eventsAll.Add([string]$orig[$i]) }
+    }
+    $events = New-Object System.Collections.Generic.List[string]
+    $startE = [Math]::Max(0, $eventsAll.Count - 80)
+    for ($i = $startE; $i -lt $eventsAll.Count; $i++) { $events.Add([string]$eventsAll[$i]) }
+
     # Auto summary: PASS/FAIL/WARN so a report can be judged before it is sent.
 $sumHooks = 0; $sumBad = 0; $sumMerge = 0; $sumMergeSkip = 0
 $sumKind1 = 0; $sumFrame = $false; $sumPreload = $false
+$sumWait = 0; $sumWaitTimeout = 0; $sumRedirect = 0
 $nAll = [Math]::Min($orig.Count, $plain.Count)
 for ($i = 0; $i -lt $nAll; $i++) {
     $l = [string]$plain[$i]
@@ -150,6 +160,8 @@ for ($i = 0; $i -lt $nAll; $i++) {
     if ($l -match 'is left to the game') { $sumKind1++ }
     if ($l -match 'the every-frame hook runs') { $sumFrame = $true }
     if ($l -match 'pre-loaded') { $sumPreload = $true }
+    if ($l -match '^\[wait\]') { $sumWait++; if ($l -match 'gave up') { $sumWaitTimeout++ } }
+    if ($l -match '^\[redirect\]') { $sumRedirect++ }
 }
 # 0.10.4: the transparency check (a low component count on a ped) went with the metaped
 # diagnostic — there is no component reading left to check.
@@ -170,6 +182,10 @@ $report = New-Object System.Collections.Generic.List[string]
     if ($outfit.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report ([string[]]$outfit.ToArray()) }
     $report.Add('')
 
+    $report.Add('== wait / redirect / debug (last 80 lines) ==')
+    if ($events.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $events }
+    $report.Add('')
+
     $report.Add('== settings ==')
     if ($settings.Count -eq 0) { $report.Add('(none)') } else { Add-Section $report $settings }
     $report.Add('')
@@ -187,6 +203,7 @@ $report = New-Object System.Collections.Generic.List[string]
     $report.Add('hooks: ' + $(if ($sumHooks -gt 0) { "$sumHooks placed" } else { 'NOT FOUND' }) + $(if ($sumBad -gt 0) { "  <-- $sumBad problem line(s)" } else { '' }))
     $report.Add('every-frame hook: ' + $(if ($sumFrame) { 'running' } else { 'NOT seen' }) + '; preload: ' + $(if ($sumPreload) { 'OK' } else { 'NOT seen' }))
     $report.Add('wardrobe merge: ' + $(if ($sumMerge -gt 0) { "TRIGGERED ($sumMerge line(s))" } elseif ($sumMergeSkip -gt 0) { "skipped ($sumMergeSkip line(s); the outfit was not merged - wardrobe off, no garments, or failed)" } else { 'not triggered this session' }) + '; kind-1 pieces passed through: ' + $sumKind1)
+    $report.Add('waits: ' + $sumWait + ' line(s), timeouts: ' + $sumWaitTimeout + '; redirect rules: ' + $sumRedirect + ' line(s)')
     $report.Add('verdict: ' + $sumVerdict)
     $report.Add('')
 

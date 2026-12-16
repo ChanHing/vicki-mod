@@ -1,4 +1,4 @@
-Vicki Mod 0.10.5 使用说明（中文）
+Vicki Mod 0.10.6 使用说明（中文）
 ================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，
@@ -198,3 +198,5 @@ GPL-3.0-or-later（见 LICENSE，与上游一致）。本构建基于上游
 Sweet-Victory/vicki-mod（Alpha 5.1），含来自 Darner 的移植代码
 （hook 机制、callhook，作者 TrustNo1 及 Darner 贡献者）。
 我们的修改（预加载 / F5 修复 / 日志）同样以 GPL-3.0-or-later 发布。
+
+0.10.6（参考 beautyLu 分析后取舍合并，非照搬）：模型或 ped 尚未流式载入时在帧钩子上限时等待（model_wait_ms，默认 3000，0 关闭），不再一次找不到就永久放弃；重定向规则带代号可撤销（换 look/角色、关闭 mod、新会话都会丢弃旧等待并清除剧情合成 look，随后恢复本体默认 look）；日志每行带 [tag] 分区（如 [wear]/[story]/[wait]/[redirect]/[debug]）；F6 写入只读状态快照。

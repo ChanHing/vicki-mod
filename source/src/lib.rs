@@ -53,7 +53,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.5 (0.10.4 + the one-second re-dress after a story merge is given to the ped the game actually dressed, not to the local-player pointer that is not that ped in a story scene, so the made story look is taken and its clothes show)";
+const VERSION: &str = "Vicki Mod 0.10.6 (0.10.5 + bounded wait with timeout for streamed models/peds, revocable redirect rules with a generation, partitioned [tag] log lines and an F6 debug snapshot; model_wait_ms)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;
@@ -177,13 +177,53 @@ fn open_log(path: &std::path::Path, host: &str) -> Option<File> {
     Some(f)
 }
 
-pub(crate) fn log(line: &str) {
+/// A log partition: one short bracket tag in front of each line, so the log can be read and
+/// filtered by the subsystem that wrote it. Adapted from beautyLu's `[Editor]` / `[Wardrobe]`
+/// tags, reduced to the subsystems this mod actually has.
+#[derive(Clone, Copy)]
+pub(crate) enum Part {
+    Mod,
+    Menu,
+    Settings,
+    Hook,
+    Wear,
+    Dress,
+    Story,
+    Redirect,
+    Wait,
+    Watch,
+    Research,
+    Remote,
+    Debug,
+}
+
+impl Part {
+    pub(crate) const fn tag(self) -> &'static str {
+        match self {
+            Part::Mod => "mod",
+            Part::Menu => "menu",
+            Part::Settings => "settings",
+            Part::Hook => "hook",
+            Part::Wear => "wear",
+            Part::Dress => "dress",
+            Part::Story => "story",
+            Part::Redirect => "redirect",
+            Part::Wait => "wait",
+            Part::Watch => "watch",
+            Part::Research => "research",
+            Part::Remote => "remote",
+            Part::Debug => "debug",
+        }
+    }
+}
+
+pub(crate) fn log_part(part: Part, line: &str) {
     let Some(path) = SELF_PATH.get() else { return };
     let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
     unsafe { GetLocalTime(&mut t) };
     let stamped = format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}  {line}",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}  [{}] {line}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, part.tag()
     );
     // Stage 1: queue the line, and decide whether it is time to write.
     let due = {
@@ -247,7 +287,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     } else {
         "from a mods folder".to_string()
     };
-    log(&format!(
+    log_part(Part::Mod, &format!(
         "{VERSION} loaded {how}; host {} (pid {})",
         host.display(),
         GetCurrentProcessId()
@@ -264,12 +304,12 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         std::thread::sleep(Duration::from_millis(250));
     }
     if game == 0 {
-        log("game NOT found within five minutes (another game version?): the mod stays off");
+        log_part(Part::Mod, "game NOT found within five minutes (another game version?): the mod stays off");
         return 0;
     }
-    log(&format!("game found at 0x{game:X} (game_scarlett_master.exe 1.0.2.1)"));
+    log_part(Part::Mod, &format!("game found at 0x{game:X} (game_scarlett_master.exe 1.0.2.1)"));
     if let Some(line) = settings::reload() {
-        log(&line);
+        log_part(Part::Settings, &line);
     }
     // The hooks: once the code at every hook's place has been as this build has it for 3 s
     // (the runtime may still be setting the code up right after the image appears).
@@ -280,14 +320,14 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         if steady >= 12 {
             match wears::install(game) {
                 Ok(()) => installed = true,
-                Err(e) => log(&format!("the hooks were NOT placed, the mod stays off: {e}")),
+                Err(e) => log_part(Part::Hook, &format!("the hooks were NOT placed, the mod stays off: {e}")),
             }
             break;
         }
         std::thread::sleep(Duration::from_millis(250));
     }
     if !installed && steady < 12 {
-        log("the game's code never looked as this build has it: the mod stays off");
+        log_part(Part::Hook, "the game's code never looked as this build has it: the mod stays off");
     }
 
     // Vicki's outfit data in memory (`datapatch`): off in this release. Searching the game's
@@ -296,14 +336,14 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     // a later version.
     // The menu (F5), with the menu's keys hidden from the game while it is open.
     if installed {
-        log(&iat::install());
+        log_part(Part::Mod, &iat::install());
         std::thread::spawn(ui::run);
     }
 
     // From now on: the settings file, read again every second.
     loop {
         if let Some(line) = settings::reload() {
-            log(&line);
+            log_part(Part::Settings, &line);
         }
         // Test 22: what "body: theirs" lent to a character's record goes back after a few seconds.
         wears::body_give_back(None, true);

@@ -25,7 +25,7 @@ use crate::mem;
 static BASE: AtomicUsize = AtomicUsize::new(0);
 
 fn say(text: std::fmt::Arguments) {
-    crate::log(&text.to_string());
+    crate::log_part(crate::Part::Watch, &text.to_string());
 }
 
 fn at(rva: usize) -> usize {

@@ -23,9 +23,34 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use crate::hook::{self, Patch, Regs};
 use crate::mem;
 use crate::settings::{self, Wardrobe};
+use crate::Part;
 
 fn say(text: std::fmt::Arguments) {
-    crate::log(&text.to_string());
+    let line = text.to_string();
+    // 0.10.6 partitions: the message's established prefix decides its subsystem tag, so the
+    // existing report patterns (`story garments:`, `research:`, `wears:`, ...) stay valid.
+    let part = if line.starts_with("research:") {
+        Part::Research
+    } else if line.starts_with("watch:") {
+        Part::Watch
+    } else if line.contains("story garments:") {
+        Part::Story
+    } else if line.starts_with("  ") || line.starts_with("the game was asked to dress") {
+        Part::Dress
+    } else if line.starts_with("the every-frame hook runs") || line.contains("hooks placed") {
+        Part::Hook
+    } else {
+        Part::Wear
+    };
+    crate::log_part(part, &line);
+}
+
+fn say_wait(text: std::fmt::Arguments) {
+    crate::log_part(Part::Wait, &text.to_string());
+}
+
+fn say_redirect(text: std::fmt::Arguments) {
+    crate::log_part(Part::Redirect, &text.to_string());
 }
 
 /// Where the game keeps its models: a key-to-number map and the models' records.
@@ -266,6 +291,38 @@ pub const READY: usize = 1;
 pub const NO_LOOKS: usize = 2;
 pub const NOT_FOUND: usize = 3;
 
+/// 0.10.6: how often a pending bounded wait is polled on the game's every-frame hook.
+const WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// 0.10.6: what a bounded wait waits for. Adapted from beautyLu's explicit model wait/timeout:
+/// the game streams its models in after a load, and a character or ped that is not there yet
+/// must not be given up for good at the first look.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Waiting {
+    /// The lead's own model or the configured character's model is not in the model map yet.
+    Model,
+    /// The ped to dress (the local player, or a story ped / own restore after a revoke) is not
+    /// a ped of the lead's model yet.
+    Ped,
+    /// The redirect was revoked before the lead's own model was known: restore the lead's own
+    /// default look once the model streams in.
+    OwnModel,
+}
+
+/// 0.10.6: one bounded wait of a lead, owned by the current redirect rule generation.
+#[derive(Clone)]
+struct Wait {
+    what: Waiting,
+    started: std::time::Instant,
+    deadline: std::time::Instant,
+    next: std::time::Instant,
+    tries: u32,
+    look: usize,
+    ped: u64,
+    rule: u64,
+    why: String,
+}
+
 /// One of the two leads, and what is known of the character they wear.
 pub struct Lead {
     index: usize,
@@ -346,6 +403,14 @@ pub struct Lead {
     /// whether its files have been asked for yet.
     story_files: AtomicUsize,
     story_files_seen: Mutex<Vec<((u32, u32), bool)>>,
+    /// 0.10.6: the redirect rule generation. Bumped whenever the target changes, a session
+    /// starts or the redirect is revoked; a pending wait carries the generation it was made
+    /// under, so it can never dress a rule that was revoked since ("revocable redirect").
+    rule: AtomicU64,
+    /// Whether a bounded wait may be pending (keeps the every-frame hook lock-free otherwise).
+    has_wait: AtomicBool,
+    /// The one bounded wait of this lead (model / ped / own restore streaming wait).
+    wait: Mutex<Option<Wait>>,
 }
 
 impl Lead {
@@ -389,6 +454,9 @@ impl Lead {
             story_base: AtomicUsize::new(0),
             story_files: AtomicUsize::new(0),
             story_files_seen: Mutex::new(Vec::new()),
+            rule: AtomicU64::new(1),
+            has_wait: AtomicBool::new(false),
+            wait: Mutex::new(None),
         }
     }
 }
@@ -506,6 +574,247 @@ impl Lead {
 }
 
 impl Lead {
+    /// 0.10.6: starts or refreshes a bounded wait on the game's frame hook. `ms` comes from
+    /// `model_wait_ms` (0: no wait). With the same kind and rule already pending only the
+    /// target look, ped and reason are refreshed (the poll interval is not reset).
+    fn wait_for(&self, what: Waiting, look: usize, ped: u64, why: String) -> bool {
+        let ms = settings::model_wait_ms();
+        if ms == 0 {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        let rule = self.rule.load(Relaxed);
+        let Ok(mut hold) = self.wait.lock() else {
+            return false;
+        };
+        if let Some(w) = hold.as_mut().filter(|w| w.rule == rule && w.what == what && w.ped == ped) {
+            if look != 0 {
+                w.look = look;
+            }
+            if ped != 0 {
+                w.ped = ped;
+            }
+            w.why = why;
+            return true;
+        }
+        *hold = Some(Wait {
+            what,
+            started: now,
+            deadline: now + std::time::Duration::from_millis(ms),
+            next: now,
+            tries: 0,
+            look,
+            ped,
+            rule,
+            why: why.clone(),
+        });
+        self.has_wait.store(true, Relaxed);
+        drop(hold);
+        say_wait(format_args!(
+            "{} wears: waiting up to {ms} ms for {why} (rule #{rule}; polled on the every-frame hook)",
+            self.name
+        ));
+        true
+    }
+
+    fn clear_wait(&self, rule: u64, what: Waiting) {
+        if let Ok(mut hold) = self.wait.lock() {
+            if hold.as_ref().is_some_and(|w| w.rule == rule && w.what == what) {
+                *hold = None;
+                self.has_wait.store(false, Relaxed);
+            }
+        }
+    }
+
+    fn cancel_wait(&self) {
+        if let Ok(mut hold) = self.wait.lock() {
+            *hold = None;
+            self.has_wait.store(false, Relaxed);
+        }
+    }
+
+    /// The local player ped if it is a ped of this lead's model (the lead's own, or the
+    /// character's when "body: theirs" is on).
+    fn player_ped(&self) -> Option<u64> {
+        let player = local_player();
+        self.of_lead_model(player).then_some(player)
+    }
+
+    /// Whether `ped` is still a ped of this lead's model.
+    fn of_lead_model(&self, ped: u64) -> bool {
+        if ped < 0x1_0000 {
+            return false;
+        }
+        let model = mem::u64(ped as usize + 0x20);
+        let theirs = self.body_theirs() && model == Some(self.other_record.load(Relaxed) as u64);
+        model == Some(self.record.load(Relaxed) as u64) || theirs
+    }
+
+    /// 0.10.6: polls the one bounded wait. Called from the game's every-frame hook only while
+    /// `has_wait` is set, at most every [`WAIT_POLL`]; no lock is held while a game routine
+    /// runs (the dress call re-enters the hooks).
+    fn poll_wait(&self) {
+        if !self.has_wait.load(Relaxed) {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let rule = self.rule.load(Relaxed);
+        let due = {
+            let Ok(mut hold) = self.wait.lock() else {
+                self.has_wait.store(false, Relaxed);
+                return;
+            };
+            let Some(w) = hold.as_mut() else {
+                self.has_wait.store(false, Relaxed);
+                return;
+            };
+            if w.rule != rule {
+                *hold = None;
+                self.has_wait.store(false, Relaxed);
+                return;
+            }
+            if now < w.next {
+                return;
+            }
+            if now >= w.deadline {
+                let w = hold.take().expect("the wait was just seen");
+                self.has_wait.store(false, Relaxed);
+                let ms = settings::model_wait_ms();
+                let text = format!(
+                    "{} wears: gave up after {ms} ms waiting for {} ({} retries in {:.2} s): the game's own look stays until the next request",
+                    self.name,
+                    w.why,
+                    w.tries,
+                    now.duration_since(w.started).as_secs_f32()
+                );
+                drop(hold);
+                say_wait(format_args!("{text}"));
+                if w.what == Waiting::Model {
+                    // The rule's character could not be worn in time: fall back to the lead's
+                    // own default look, as the tick used to do at once.
+                    self.take_off();
+                }
+                return;
+            }
+            w.next = now + WAIT_POLL;
+            w.tries += 1;
+            w.clone()
+        };
+        match due.what {
+            Waiting::Model => {
+                let key = settings::character(self.index).key;
+                if key == 0 || settings::restore() {
+                    self.clear_wait(due.rule, due.what);
+                    return;
+                }
+                if self.wearing() {
+                    self.clear_wait(due.rule, due.what);
+                    say_wait(format_args!(
+                        "{} wears: {}'s model is in after {:.2} s ({} tries); applying the look",
+                        self.name,
+                        settings::character(self.index).name,
+                        now.duration_since(due.started).as_secs_f32(),
+                        due.tries
+                    ));
+                    self.put_on();
+                } else if self.other.load(Relaxed) == key && matches!(self.status.load(Relaxed), NO_LOOKS | NOT_FOUND) {
+                    self.clear_wait(due.rule, due.what);
+                    say_wait(format_args!(
+                        "{} wears: {} cannot be worn; wait ended after {:.2} s and the lead's own look is restored",
+                        self.name,
+                        settings::character(self.index).name,
+                        now.duration_since(due.started).as_secs_f32()
+                    ));
+                    self.take_off();
+                }
+            }
+            Waiting::Ped => {
+                let target = if self.of_lead_model(due.ped) {
+                    Some(due.ped)
+                } else {
+                    self.player_ped()
+                };
+                let look = self
+                    .wait
+                    .lock()
+                    .ok()
+                    .and_then(|w| w.as_ref().filter(|w| w.rule == due.rule).map(|w| w.look))
+                    .unwrap_or(due.look);
+                if let Some(ped) = target {
+                    self.clear_wait(due.rule, due.what);
+                    let done = self.dress_ped(ped, look, "the look, once the ped was ready");
+                    say_wait(format_args!(
+                        "{} wears: the ped 0x{ped:x} was ready after {:.2} s ({} tries): the look {}",
+                        self.name,
+                        now.duration_since(due.started).as_secs_f32(),
+                        due.tries,
+                        if done { "was asked for" } else { "was refused" }
+                    ));
+                }
+            }
+            Waiting::OwnModel => {
+                if self.known() && self.own_look.load(Relaxed) != 0 {
+                    self.clear_wait(due.rule, due.what);
+                    say_wait(format_args!(
+                        "{} wears: their own model is in after {:.2} s ({} tries); restoring their own default look",
+                        self.name,
+                        now.duration_since(due.started).as_secs_f32(),
+                        due.tries
+                    ));
+                    self.take_off();
+                }
+            }
+        }
+    }
+
+    /// 0.10.6: ends one redirect rule and starts the next generation: cancels a pending wait
+    /// (so a retry of the rule before can never dress the lead later), clears the story-made
+    /// look when `clear_story` is set (the made look belongs to the rule that made it), and
+    /// logs the change under [redirect]. The next wait captures the new generation.
+    fn reroute(&self, why: &str, clear_story: bool) -> u64 {
+        self.cancel_wait();
+        let old = self.rule.load(Relaxed);
+        let new = self.rule.fetch_add(1, Relaxed).wrapping_add(1);
+        if clear_story {
+            self.story_look.store(0, Relaxed);
+            self.story_ped.store(0, Relaxed);
+            self.story_files.store(0, Relaxed);
+            self.skin_made.store(false, Relaxed);
+            self.skin_stale.store(true, Relaxed);
+            self.skin_retry.store(0, Relaxed);
+            if let Ok(mut key) = self.story_key.lock() {
+                *key = None;
+            }
+            if let Ok(mut p) = self.story_pieces.lock() {
+                p.clear();
+            }
+            if let Ok(mut p) = self.story_prev.lock() {
+                p.clear();
+            }
+            if let Ok(mut p) = self.kept_pieces.lock() {
+                p.clear();
+            }
+            if let Ok(mut s) = self.story_files_seen.lock() {
+                s.clear();
+            }
+            if let Ok(mut b) = self.base_pieces.lock() {
+                b.clear();
+            }
+            if let Ok(mut w) = self.wearing_pieces.lock() {
+                w.clear();
+            }
+        }
+        if let Ok(mut merged) = STORY_MERGED.lock() {
+            *merged = None;
+        }
+        say_redirect(format_args!(
+            "{} wears: redirect rule #{old} -> #{new} ({why}): pending waits dropped{}",
+            self.name,
+            if clear_story { "; story-made look cleared" } else { "" }
+        ));
+        new
+    }
+
     /// The lead's own model, once the game's model map has it: its record, its number, and
     /// its own default look.
     fn known(&self) -> bool {
@@ -531,11 +840,21 @@ impl Lead {
     /// Whether the lead is to wear another character now, and that character's look is taken.
     fn wearing(&self) -> bool {
         let key = settings::character(self.index).key;
-        if key == 0 || settings::restore() || !self.known() {
+        if key == 0 || settings::restore() {
+            return false;
+        }
+        if !self.known() {
+            // The lead's own model streams in some time after the image appears: wait for a
+            // bounded time instead of treating the character as unwearable for good.
+            self.wait_for(Waiting::Model, 0, 0, format!("{}'s own model (key {:#x}) to stream in", self.name, self.key));
             return false;
         }
         if self.other.load(Relaxed) == key {
             return self.status.load(Relaxed) == READY;
+        }
+        if lookup(key).is_none() {
+            self.wait_for(Waiting::Model, 0, 0, format!("{}'s model to be in the game's map", settings::character(self.index).name));
+            return false;
         }
         if self.busy.swap(true, Relaxed) {
             return false;
@@ -552,10 +871,9 @@ impl Lead {
         self.other_number.store(NO_MODEL as usize, Relaxed);
         self.other_record.store(0, Relaxed);
         let Some(other) = lookup(key) else {
-            self.looks.store(0, Relaxed);
-            self.status.store(NOT_FOUND, Relaxed);
-            self.other.store(key, Relaxed);
-            say(format_args!("{} wears: {who} (key {key:#018x}) is not among the game's models: left as the game has them", self.name));
+            // Not in the model map yet (still streaming in): never cache NOT_FOUND here; the
+            // bounded wait retries and the next request tries again.
+            self.wait_for(Waiting::Model, 0, 0, format!("{who}'s model to be in the game's map"));
             return false;
         };
         let filed = mem::u32(other.record + RECORD_WARDROBE).unwrap_or(0);
@@ -629,15 +947,22 @@ impl Lead {
     }
 
     /// Asks the game to dress the player (if a ped of this lead's model) in `look` at once.
+    /// With a bounded wait configured, a player ped that is not ready yet is waited for on the
+    /// every-frame hook (`Waiting::Ped`) and dressed when it is; returns true (handled).
     fn dress_player(&self, look: usize, what: &str) -> bool {
-        let player = local_player();
-        let model = mem::u64(player as usize + 0x20);
-        let theirs = self.body_theirs() && model == Some(self.other_record.load(Relaxed) as u64);
-        if player == 0 || (model != Some(self.record.load(Relaxed) as u64) && !theirs) {
-            say(format_args!("  the player is not {} now: it shows when the game next dresses them", self.name));
-            return true;
+        if let Some(player) = self.player_ped() {
+            return self.dress_ped(player, look, what);
         }
-        self.dress_ped(player, look, what)
+        let player = local_player();
+        let why = if player < 0x1_0000 {
+            "the local player ped to exist".to_string()
+        } else {
+            format!("the local player ped to be one of {}'s model", self.name)
+        };
+        if !self.wait_for(Waiting::Ped, look, 0, why) {
+            say(format_args!("  the player is not {} now: it shows when the game next dresses them", self.name));
+        }
+        true
     }
 
     /// Lays `what` on `player` through the game's own wrapper. `player` is a ped of the
@@ -666,11 +991,16 @@ impl Lead {
     /// first dress yet) never happened.
     fn dress_story_ped(&self, look: usize, what: &str) -> bool {
         let ped = self.story_ped.load(Relaxed);
+        if self.of_lead_model(ped) {
+            return self.dress_ped(ped, look, what);
+        }
+        if let Some(player) = self.player_ped() {
+            return self.dress_ped(player, look, what);
+        }
         if ped >= 0x1_0000 {
-            let model = mem::u64(ped as usize + 0x20);
-            let theirs = self.body_theirs() && model == Some(self.other_record.load(Relaxed) as u64);
-            if model == Some(self.record.load(Relaxed) as u64) || theirs {
-                return self.dress_ped(ped, look, what);
+            let why = format!("a ped of {}'s model to be ready (the story ped 0x{ped:x} is not one now)", self.name);
+            if self.wait_for(Waiting::Ped, look, ped, why) {
+                return true;
             }
         }
         self.dress_player(look, what)
@@ -853,11 +1183,16 @@ impl Lead {
     }
 
     /// The lead as the game has them again, at once: dressed in their own default look.
+    /// 0.10.6: if their own model has not streamed in yet, wait for it (`Waiting::OwnModel`)
+    /// and restore the look when it has; if the player ped is not ready, `dress_player`
+    /// waits for it. So revoking a redirect never leaves the lead in the other character's
+    /// look because a ped was missing at the instant of the revoke.
     fn take_off(&self) {
-        let own = self.own_look.load(Relaxed);
-        if !self.known() || own == 0 {
+        if !self.known() || self.own_look.load(Relaxed) == 0 {
+            self.wait_for(Waiting::OwnModel, 0, 0, format!("{}'s own model to stream in (to restore their own default look)", self.name));
             return;
         }
+        let own = self.own_look.load(Relaxed);
         ask_files(self.number.load(Relaxed) as u32, own);
         self.dress_player(own, "their own default look");
     }
@@ -1872,10 +2207,18 @@ fn ready_early() {
     }
     for lead in &LEADS {
         let key = settings::character(lead.index).key;
-        // Only once both models are in the game's map: `take` gives a character up for good
-        // when it is not found.
-        if key != 0 && lead.other.load(Relaxed) != key && lead.known() && lookup(key).is_some() {
-            let _ = lead.wearing();
+        if key != 0 && lead.other.load(Relaxed) != key {
+            if lead.known() && lookup(key).is_some() {
+                let _ = lead.wearing();
+            } else {
+                // 0.10.6: bounded wait instead of giving the character up for good.
+                let what = if !lead.known() {
+                    format!("{}'s own model to stream in", lead.name)
+                } else {
+                    format!("{}'s model to be in the game's map", settings::character(lead.index).name)
+                };
+                lead.wait_for(Waiting::Model, 0, 0, what);
+            }
         }
         lead.skin_again();
     }
@@ -2628,6 +2971,13 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
     KEPT_OUT_SAID.store(0, Relaxed);
     KEPT_STATE.store(0, Relaxed);
     for lead in &LEADS {
+        // 0.10.6: a new session ends any pending wait and the rule before it; an active
+        // redirect's story-made look belongs to the session before and is cleared too.
+        if lead.other.load(Relaxed) != 0 || lead.story_look.load(Relaxed) != 0 || lead.has_wait.load(Relaxed) {
+            lead.reroute("a session starts", true);
+        } else {
+            lead.cancel_wait();
+        }
         // Asked for at once, and again when the lead's ped is built (`files_this_session`):
         // the game puts the save's outfit together from what is loaded by then.
         if lead.wearing() {
@@ -2760,6 +3110,10 @@ unsafe extern "C" fn tick(_regs: *mut Regs) {
         story_tick();
     }
     for lead in &LEADS {
+        // 0.10.6: bounded waits are polled only while one is pending, at most every WAIT_POLL.
+        if lead.has_wait.load(Relaxed) {
+            lead.poll_wait();
+        }
         // The base skin, made a moment ago and not taken in that frame: asked again, every
         // tenth frame, until it is taken or the count runs out.
         let left = lead.skin_retry.load(Relaxed);
@@ -2784,15 +3138,27 @@ unsafe extern "C" fn tick(_regs: *mut Regs) {
         if now.2 {
             if !before.2 {
                 say(format_args!("{} is now as the game has them ({})", lead.name, if settings::restore() { "the mod is OFF" } else { "no character chosen" }));
+                lead.reroute(if settings::restore() { "the mod is OFF" } else { "no character chosen" }, true);
                 lead.take_off();
             }
         } else {
             say(format_args!("{} now plays as {who}, look {}", lead.name, now.1));
+            if before.2 || before.0 != now.0 {
+                lead.reroute(if before.2 { "the mod is ON" } else { "the character changed" }, true);
+            } else if before.1 != now.1 {
+                lead.reroute("the look changed", false);
+            }
             if lead.wearing() {
                 lead.put_on();
             } else {
-                // The character cannot be worn: not left in the one before.
-                lead.take_off();
+                let terminal = lead.other.load(Relaxed) == now.0 && matches!(lead.status.load(Relaxed), NO_LOOKS | NOT_FOUND);
+                if terminal {
+                    // The character cannot be worn: not left in the one before.
+                    lead.take_off();
+                } else if !lead.wait_for(Waiting::Model, 0, 0, format!("{who}'s model to stream in")) {
+                    // model_wait_ms = 0: the old behaviour, the lead's own look at once.
+                    lead.take_off();
+                }
             }
         }
     }
@@ -3189,6 +3555,74 @@ pub fn research_scan() {
 /// Places the hooks, all at once with the game's other threads held (0.10.0: the 0.9.8 dress
 /// hooks are back — the wardrobe/skin merge in `worn_under` lets Kerosene's outfits through
 /// onto Vicki instead of the hooks being switched off).
+/// 0.10.6: a debug command. Writes a read-only snapshot of the mod's state under [debug]:
+/// settings, per-lead models and status, pending bounded wait, redirect rule generation,
+/// story-made look, player match and the piece cache size. Nothing is written to the game and
+/// no memory scan runs; F6 calls it and the file remote control accepts `state` / `snapshot`.
+pub fn debug_snapshot(why: &str) {
+    crate::log_part(Part::Debug, &format!("snapshot ({why}): {}", settings::summary()));
+    for lead in &LEADS {
+        let key = settings::character(lead.index).key;
+        let own_record = lead.record.load(Relaxed);
+        let other = lookup(key);
+        let player = local_player();
+        let player_model = if player >= 0x1_0000 { mem::u64(player as usize + 0x20) } else { None };
+        let player_match = lead.player_ped().is_some();
+        let wait = match lead.wait.try_lock() {
+            Ok(w) => match w.as_ref() {
+                Some(w) => format!(
+                    "{:?} for {:.2} s ({} tries, look {}, rule #{}, next in {} ms)",
+                    w.what,
+                    w.started.elapsed().as_secs_f32(),
+                    w.tries,
+                    w.look,
+                    w.rule,
+                    w.next.saturating_duration_since(std::time::Instant::now()).as_millis()
+                ),
+                None => "none".to_string(),
+            },
+            Err(_) => "busy".to_string(),
+        };
+        let story_key = lead.story_key.try_lock().ok().and_then(|k| *k);
+        let story = match story_key {
+            Some((id, filed)) => format!(
+                "{id:#010x}/{filed:#010x} ({} pieces)",
+                lead.story_pieces.try_lock().map(|p| p.len()).unwrap_or(0)
+            ),
+            None => "none".to_string(),
+        };
+        let (cache, cache_max) = PIECES_SEEN.try_lock().map(|v| (v.len(), PIECES_SEEN_MAX)).unwrap_or((0, PIECES_SEEN_MAX));
+        let look_ptr = lead.look.load(Relaxed);
+        let mut look_bytes = [0u8; 12];
+        let look = if look_ptr != 0 && mem::bytes(look_ptr, &mut look_bytes) {
+            look_bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join("")
+        } else {
+            "none".to_string()
+        };
+        let status = match lead.status.load(Relaxed) {
+            NOT_YET => "not yet",
+            READY => "ready",
+            NO_LOOKS => "no looks",
+            NOT_FOUND => "not found",
+            _ => "?",
+        };
+        crate::log_part(Part::Debug, &format!(
+            "  {}: rule #{}; own record {:#x} (key {:#x}), number {}, status {}; {} {}; look {look}; player {:#x} model {} match {}; story {story}; wait {wait}; pieces cache {cache}/{cache_max}",
+            lead.name,
+            lead.rule.load(Relaxed),
+            own_record,
+            lead.key,
+            lead.number.load(Relaxed),
+            status,
+            settings::character(lead.index).name,
+            other.map_or("missing".to_string(), |m| format!("model {} record {:#x}", m.number, m.record)),
+            player,
+            player_model.map_or("missing".to_string(), |m| format!("{m:#x}")),
+            player_match,
+        ));
+    }
+}
+
 pub fn install(base: usize) -> Result<(), String> {
     BASE.store(base, Relaxed);
     let mut patches: Vec<Patch> = vec![

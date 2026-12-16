@@ -302,7 +302,7 @@ fn change(item: Item, step: i32) {
             let at = settings::character_index(lead) as i32;
             let to = if at >= n { 0 } else { (at + step).rem_euclid(n) };
             settings::set_character(lead, to as usize);
-            crate::log(&format!("menu: {} plays as {}", lead_name(lead), settings::character(lead).name));
+            crate::log_part(crate::Part::Menu, &format!("menu: {} plays as {}", lead_name(lead), settings::character(lead).name));
         }
         Item::Outfit(lead) => {
             // The character's own number of looks once it is known, else as far as is looked.
@@ -312,30 +312,30 @@ fn change(item: Item, step: i32) {
             };
             let look = (settings::look(lead) as i32 + step).rem_euclid(n) as usize;
             settings::set_look(lead, look);
-            crate::log(&format!("menu: {}'s look {look}", lead_name(lead)));
+            crate::log_part(crate::Part::Menu, &format!("menu: {}'s look {look}", lead_name(lead)));
         }
         Item::Wardrobe(lead) => {
             // Three states, cycled with the arrow keys: off -> auto -> on -> off.
             // AUTO is the immersive default; ON is the raw pass-through.
             let w = settings::wardrobe_cycle(settings::wardrobe(lead), step);
             settings::set_wardrobe(lead, w);
-            crate::log(&format!("menu: {}'s wardrobe {}", lead_name(lead), settings::wardrobe_label(w)));
+            crate::log_part(crate::Part::Menu, &format!("menu: {}'s wardrobe {}", lead_name(lead), settings::wardrobe_label(w)));
         }
         Item::Body(lead) => {
             settings::set_body(lead, !settings::body_theirs(lead));
-            crate::log(&format!("menu: {}'s body: {}", lead_name(lead), if settings::body_theirs(lead) { "the character's (experimental)" } else { "their own" }));
+            crate::log_part(crate::Part::Menu, &format!("menu: {}'s body: {}", lead_name(lead), if settings::body_theirs(lead) { "the character's (experimental)" } else { "their own" }));
         }
         Item::Moves(lead) => {
             settings::set_moves(lead, (i32::from(settings::moves(lead)) + step).rem_euclid(3) as u8);
-            crate::log(&format!("menu: {}'s moves: {}", lead_name(lead), ["their own", "the other lead's", "the character's"][settings::moves(lead) as usize]));
+            crate::log_part(crate::Part::Menu, &format!("menu: {}'s moves: {}", lead_name(lead), ["their own", "the other lead's", "the character's"][settings::moves(lead) as usize]));
         }
         Item::Places => {
             settings::set_swap_places(!settings::swap_places());
-            crate::log(&format!("menu: swap places {}", if settings::swap_places() { "ON" } else { "OFF" }));
+            crate::log_part(crate::Part::Menu, &format!("menu: swap places {}", if settings::swap_places() { "ON" } else { "OFF" }));
         }
         Item::Mod => {
             settings::set_restore(!settings::restore());
-            crate::log(&format!("menu: mod {}", if settings::restore() { "OFF" } else { "ON" }));
+            crate::log_part(crate::Part::Menu, &format!("menu: mod {}", if settings::restore() { "OFF" } else { "ON" }));
         }
         Item::MenuKey => {
             // Enter on it waits for a key (see `capturing()`); the arrows do nothing to it.
@@ -815,19 +815,19 @@ pub fn run() {
         )
     };
     if hwnd.is_null() {
-        crate::log("menu: its window could not be made");
+        crate::log_part(crate::Part::Menu, "menu: its window could not be made");
         return;
     }
     OVERLAY.store(hwnd as usize, Relaxed);
     unsafe { SetLayeredWindowAttributes(hwnd, 0, 242, LWA_ALPHA) };
-    crate::log(&format!("menu ready: {} (or RB + D-pad Right on an Xbox pad) opens it", settings::menu_key_name()));
+    crate::log_part(crate::Part::Menu, &format!("menu ready: {} (or RB + D-pad Right on an Xbox pad) opens it", settings::menu_key_name()));
 
     let mut keys_before = [false; 6];
     // The "Menu key" row's capture: what was held last frame (a key already held when the row was
     // reached is not the choice), and whether a frame has been seen since it started waiting.
     let mut cap_before = vec![false; 0x100];
     let mut cap_armed = false;
-    // Research (test 7): F6 starts a search of the game's memory (`wears::research_scan`).
+    // Debug: F6 writes a read-only state snapshot (`wears::debug_snapshot`) under [debug].
     let mut f6_before = false;
     // The picker's other keys: Escape, Backspace, Page Up, Page Down, Space, then A to Z and 0 to 9.
     let mut more: Vec<u16> = vec![VK_ESCAPE, VK_BACK, VK_PRIOR, VK_NEXT, VK_SPACE];
@@ -890,6 +890,9 @@ pub fn run() {
         }
         let f6 = unsafe { GetAsyncKeyState(0x75) } as u16 & 0x8000 != 0;
         if front && f6 && !f6_before {
+            // Debug command (0.10.6): a read-only snapshot of the mod's state, partitioned
+            // under [debug] in the log. No game memory is written and no scan is run.
+            crate::wears::debug_snapshot("F6");
         }
         f6_before = f6;
         let pad_toggle = front && pad & XINPUT_GAMEPAD_RIGHT_SHOULDER != 0 && pad_new & XINPUT_GAMEPAD_DPAD_RIGHT != 0;
@@ -933,7 +936,7 @@ pub fn run() {
                 // The new key is held right now: not a press of the menu key.
                 keys_before[0] = true;
                 CAPTURE.store(false, Relaxed);
-                crate::log(&format!("menu: the menu key is now {}", settings::menu_key_name()));
+                crate::log_part(crate::Part::Menu, &format!("menu: the menu key is now {}", settings::menu_key_name()));
                 dirty = true;
             } else if cancel {
                 CAPTURE.store(false, Relaxed);
@@ -1018,7 +1021,7 @@ pub fn run() {
             if pressed[5] || pad_on(XINPUT_GAMEPAD_A) {
                 if let Some(&(_, i)) = list.get(to) {
                     settings::set_character(lead, i);
-                    crate::log(&format!("menu: {} plays as {} (picked from the list)", lead_name(lead), settings::character(lead).name));
+                    crate::log_part(crate::Part::Menu, &format!("menu: {} plays as {} (picked from the list)", lead_name(lead), settings::character(lead).name));
                 }
                 PICK.store(0, Relaxed);
                 dirty = true;

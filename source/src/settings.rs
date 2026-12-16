@@ -382,7 +382,8 @@ pub fn research() -> bool {
 
 /// The format version of `vicki-mod.ini`. Bumped whenever a default changes in a way an old
 /// file would silently override. 3 = the body-shape sliders were removed (Kerosene's Body
-/// Shape owns the fat/muscle/size controls); old files are rewritten once without them.
+/// Shape owns the fat/muscle/size controls); 4 = the skin module was removed (the tattoos
+/// live in the game's native layers); old files are rewritten once without those keys.
 const INI_VERSION: u32 = 4;
 
 const HEAD: &str = "\

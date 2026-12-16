@@ -1,4 +1,4 @@
-Vicki Mod 0.10.3 使用说明（中文）
+Vicki Mod 0.10.4 使用说明（中文）
 ================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，
@@ -11,7 +11,7 @@ Lucia 的动作、语音、手机、剧情和过场动画保持不变。Jason �
       的存档时人物透明（只剩衣服/武器）。0.10.0 回到 0.9.8 的换装 hook 并
       让 Kerosene 的换装结果能落到 Vicki 身上：
         - 恢复 0.9.8 的 dress / build / repeat filter / session / every frame
-          hook，并保留 0.9.6 起的皮肤钩子；损坏 look 会被 Vicki 完整 look
+          hook；损坏 look 会被 Vicki 完整 look
           替换/兜底，透明问题随之修复。
         - 衣帽间为“自动”（默认）时，Kerosene 的 Wardrobe / Clothing、游戏
           衣帽间、商店、剧情服装送来的带 Lucia 身体部件的整套服装，不再整锅
@@ -52,39 +52,27 @@ Lucia 的动作、语音、手机、剧情和过场动画保持不变。Jason �
       发型和服装功能不受影响。旧 ini 里的 slim / thigh / muscle / height
       键会被忽略并在重写文件时移除。
 
-  皮肤：两条去纹身路线（0.9.6 新增，实验性）
-      Vicki 的纹身在游戏的 decals 系统里（game+0x37437d0），不在皮肤合成里。
-      F5 的"皮肤"项循环四个状态：
-        诊断（diagnose，默认）：把皮肤层和 decal tags 写进 vicki-mod.log。
-          先跑一次，我们就能看到 Vicki 真正的皮肤层和 decal 编号。
-        mandy（路线 A）：注入 Mandy 的九层无纹身皮肤。
-        filter（路线 B）：按 ini 里 tattoo_keys 列出的编号，去掉对应的皮肤层
-          和 decal tag，保留 Vicki 自己的肤色和非纹身装饰。
-      两条路线都只动皮肤/装饰叠加层——脸、身体、发型和剧情服装都不变。
-      用皮肤诊断日志里的 model 值填 skin_model，可让路线只作用于她。
-      详见 docs/skin-routes.md。选 off 即恢复原样。
-      注意：截至 0.9.10，去纹身的路线（mandy/filter）仍不生效——
-      诊断日志显示纹身不在皮肤合成层里（Vicki 的 sets 是 0 层），
-      三个 hook 已就位、decal 编号也抓到了，但哪个编号属于她还没确认。
-      0.9.10 起诊断日志多两类线索：
-        skin: apply_decor call N: ped=0x.. local=0x.. same=yes/no   （前 8 次装饰调用）
-        skin: decals [unwatched/Vicki/other] after model=0x.. tags[..]
-      若装饰 hook 一次都没跑（日志里没有 apply_decor call），decal 会标 [unwatched]，
-      此时 filter 不再区分角色、对所有 decal 生效：只要 ini 的 tattoo_keys 填了编号，
-      切到 filter 就能直接看到效果。
+  皮肤模块：已移除（0.10.4）
+      整个皮肤模块已删除：compose_skin / collect_decals / apply_decor 三个 hook、
+      mandy / filter / auto 三条去纹身路线、F5 的"皮肤"项，以及每帧遍历本地角色
+      部件的 MetaPed 诊断。原因：Vicki 的纹身在游戏的 native 皮肤层里（她的模型
+      只合成两层 native 层、零叠加层，其他角色是 9–19 层），Mandy 的图层注入和
+      decal 过滤都去不掉；每帧遍历又只产生日志行。调研过程记录在
+      docs/skin-routes.md。旧 ini 里的 skin / tattoo_keys / skin_model 键会被
+      忽略并在重写文件时移除。
 
-  与 Kerosene 一起用，和设置文件（0.9.9 新增）
-      本版本**关掉了换装 hook**。Kerosene 的 MetaPed 和我们的 hook 挂在同一个
-      穿衣函数上，会争抢同一个 look（双重穿衣、闪烁、清掉剧情 outfit），所以
-      现在只保留皮肤 hook。体型、肌肉和身高交给 Kerosene 自己的 Body Shape
-      面板（0.9.16 已删除我们重复的滑块）。
-      vicki-mod.ini 记录 "ini_version = 3"；旧文件会被重写一次，去掉已移除的
-      体型相关键。
+  与 Kerosene 一起用
+      0.10.0 起换装 hook 已全部恢复，Kerosene 的服装改动会合并到 Vicki 的
+      base skin 上（脸、身体、雀斑、皮肤层和头发都保留），两个 mod 不再争抢
+      穿衣函数。体型、肌肉和身高交给 Kerosene 自己的 Body Shape 面板
+      （0.9.16 已删除我们重复的滑块）。
+      vicki-mod.ini 记录 "ini_version = 4"；旧文件会被重写一次，去掉已移除的键
+      （0.9.16 去体型键，0.10.4 去皮肤键）。
 
   游戏运行中改 ini（0.9.11 新增）
       文件每半秒重新读一次，保存后约一秒生效——不用退出游戏，也不用重装。
       数值真的变了，日志会写一行 "settings: ..."，看到这行就说明已经吃进去了。
-      皮肤、衣帽间与剧情服装开关、Mod 开关都是实时生效；例外是
+      衣帽间与剧情服装开关、research、Mod 开关都是实时生效；例外是
       "lucia = 某角色" 和 "lucia_body = theirs"——它们要重建角色模型，
       切一次场景或读档后才看得到。
       本版另加两处保护：编辑器"先清空再写入"时被抓到的半截文件会直接跳过
@@ -149,16 +137,12 @@ VODKA（vodka.exe 启动器）：
      （DLL 旁边）。
   最快安装：把 VODKA 文件夹（里面有 vodka.exe）拖到压缩包里的
   Install for VODKA.cmd 上，它会自动复制到 mods 文件夹；也可以按上面手动装。
-  与 Kerosene 共存：两者可以同时装。  纹身自动发现（0.10.1 新增）：F5 里把 Skin 设为“自动”（或 ini 里 skin=auto）。
-      mod 会自己找出 Vicki 的全部 decal key（纹身、妆容、疤痕都有——key 本身不带类别），
-      写进 ini 的 tattoo_keys 并去掉它们——不用手工收集哈希。前提是装饰 hook 能认出她
-      （认不出就先跑一次 skin=diagnose）。
+  与 Kerosene 共存：两者可以同时装。
   日志自动摘要（0.10.1 新增）：extract-log.bat/ps1 的报告末尾新增 == auto summary ==
       段，直接给出 hooks 是否装好、透明检查、衣帽间合并是否触发和 PASS/FAIL/WARN 结论，
       发日志前就能自查。
-0.10.0 恢复了换装 hook，并把 Kerosene
-  的换装结果合并到 Vicki 身上（见开头“Kerosene 服装更换兼容”）；MetaPed
-  诊断只读不写。
+0.10.0 恢复了换装 hook，并把 Kerosene 的换装结果合并到 Vicki 身上（见开头
+  “Kerosene 服装更换兼容”）。0.10.4 起皮肤模块和每帧 MetaPed 诊断已整体移除。
 
 从 alpha 4.x 升级：替换旧文件即可。旧的 vicky-swap.ini 不再读取，
 配置文件现在是 vicki-mod.ini。
@@ -187,8 +171,6 @@ F5 打开菜单（Xbox 手柄：RB + 右十字键）。上下选行，左右或�
   衣帽间    关 / 自动 / 开（左右键循环）。自动（默认）：衣帽间、商店和 Kerosene
             换装给她换衣服，剧情服装合并到她身上；关：保持上面的服装；开：原样
             放行，过场变回原版 Lucia。
-  皮肤      关 / 诊断 / mandy / filter（左右键循环）。诊断（默认）记录皮肤层；
-            mandy 和 filter 是两种去掉纹身、但保持她是 Vicki 的方法。详见 docs/skin-routes.md。
   互换位置  开：过场动画里真 Vicki 显示为 Lucia，避免角色重复。
   Mod      开，或关（恢复 Lucia 原样）。
   菜单键   F5，或自己指定打开菜单的键。按回车再按新键（Esc 保留 F5）；

@@ -1,4 +1,4 @@
-Vicki Mod 0.10.3 (alpha 5.1 + optimizations)
+Vicki Mod 0.10.4 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -13,7 +13,7 @@ Based on the upstream Alpha 5.1, with optimizations on top:
       weapon only). 0.10.0 goes back to the 0.9.8 outfit hooks and makes
       Kerosene's clothing changes apply to Vicki:
         - The 0.9.8 dress / build / repeat filter / session / every frame hooks
-          are back (with the 0.9.6 skin hooks); a damaged/bodiless look is
+          are back; a damaged/bodiless look is
           replaced or healed by Vicki's full look, fixing the transparency.
         - With Wardrobe = Auto (default), an outfit with Lucia's own body from
           Kerosene's Wardrobe / Clothing, the game's wardrobe, shops or story
@@ -62,47 +62,34 @@ Based on the upstream Alpha 5.1, with optimizations on top:
       face, body, hair and outfits from this mod are unchanged. Old ini keys
       (slim / thigh / muscle / height) are ignored and removed from the file.
 
-  Skin: two tattoo-removal routes (NEW in 0.9.6, experimental)
-      Vicki's tattoos live in the game's decals system (game+0x37437d0),
-      not in the skin composer. F5 > Skin cycles off / diagnose / mandy /
-      filter:
-        diagnose  (default) logs "skin: layers" and "skin: decals tags"
-                  lines to vicki-mod.log. Run once so we can see Vicki's
-                  real layer and decal keys.
-        mandy     (route A) injects Mandy's nine tattoo-free skin layers.
-        filter    (route B) drops the keys in tattoo_keys from the ini
-                  (both skin layers and decal tags), keeping Vicki's own
-                  skin tone and non-tattoo decorations.
-      Both routes keep Vicki's face, body, hair and story outfits — this
-      only touches the skin/decoration overlays. Use skin_model (from the
-      diagnose log) to keep a route off other characters. See
-      docs/skin-routes.md. Off = as before.
-      NOTE: as of 0.9.10, none of the tattoo-removal routes (mandy/filter)
-      work yet — the diagnose data is still being collected. The hooks are
-      in place but the tattoo keys have not been identified.
-      0.9.10 adds two clues to the diagnose log:
-        skin: apply_decor call N: ped=0x.. local=0x.. same=yes/no  (first 8)
-        skin: decals [unwatched/Vicki/other] after model=0x.. tags[..]
-      If the decoration hook never ran (no apply_decor call lines), decals are
-      tagged [unwatched] and filter stops caring whose they are: fill
-      tattoo_keys in the ini, switch to filter, and the effect is visible.
+  Skin: removed in 0.10.4
+      The whole skin module is gone: the compose_skin / collect_decals /
+      apply_decor hooks, the mandy / filter / auto tattoo routes, the F5 Skin
+      row, and the per-frame MetaPed diagnostic. Why: Vicki's tattoos live in
+      the game's native layers (her model composes with two native layers and
+      no overlay layers; other characters compose 9-19), so neither Mandy's
+      layer injection nor decal filtering could ever remove them, and the
+      per-frame component traversal only produced log lines. The investigation
+      is recorded in docs/skin-routes.md. Old ini keys (skin / tattoo_keys /
+      skin_model) are ignored and removed from the file.
 
-  Running with Kerosene, and the settings file (NEW in 0.9.9)
-      The outfit hooks this build used to place are switched OFF. Kerosene's
-      MetaPed path and ours hook the same dress routine and would fight over
-      the look (double dressing, flicker, a cleared outfit override), so this
-      build now only places the skin hooks. Body shape, muscle and height are
-      left to Kerosene's own Body Shape panel (our duplicate sliders were
-      removed in 0.9.16).
-      vicki-mod.ini records "ini_version = 3"; an older file is rewritten once
-      without the removed body-shape keys.
+  Running with Kerosene
+      Since 0.10.0 the outfit hooks are back on and Kerosene's composed
+      outfits are merged onto Vicki's base skin (Vicki's face, body,
+      freckles, hair and skin layers stay) instead of the two mods fighting
+      over the dress routine. Body shape, muscle and height are left to
+      Kerosene's own Body Shape panel (our duplicate sliders were removed in
+      0.9.16).
+      vicki-mod.ini records "ini_version = 4"; an older file is rewritten once
+      without the removed keys (the body-shape keys in 0.9.16, the skin keys
+      in 0.10.4).
 
   Changing vicki-mod.ini while the game runs (NEW in 0.9.11)
       The file is read again every half second, so a saved change takes effect
       within about a second — no restart, no re-install. When the values really
       changed the log writes one "settings: ..." line; that is how you know it
-      was picked up. Skin, the wardrobe / story-garment
-      switches and mod on/off are live. The exceptions are "lucia = <id>" and
+      was picked up. The wardrobe / story-garment switches, research and mod
+      on/off are live. The exceptions are "lucia = <id>" and
       "lucia_body = theirs": those build a new ped, so they show after a scene
       change or a reload.
       Two hardenings came with this: a file caught half-written (editors that
@@ -164,18 +151,14 @@ VODKA (vodka.exe + launcher):
      the mods folder (beside the DLL).
   Quick install: drag your VODKA folder (the one with vodka.exe) onto
   Install for VODKA.cmd in this package; or follow the steps above by hand.
-  Coexists with Kerosene: both can be installed together.  Tattoo auto-discovery (NEW in 0.10.1): set Skin to "auto" in F5 (or skin=auto in the ini).
-      The mod finds every decal key on Vicki by itself (tattoos, makeup and scars alike — the
-      keys carry no kind), writes them to tattoo_keys in the ini, and drops them — no
-      hand-collected hashes needed. The decoration hook must identify her for this
-      (skin=diagnose first if it never has).
+  Coexists with Kerosene: both can be installed together.
   Auto log summary (NEW in 0.10.1): extract-log.bat/ps1 now ends with an == auto summary ==
       section that says whether the hooks were placed, the transparency check, whether the
       wardrobe merge triggered, and a PASS/FAIL/WARN verdict, so a report can be judged before
       it is sent.
  Since 0.10.0 the
   outfit hooks are back and Kerosene's clothing changes are merged onto Vicki
-  (see the 0.10.0 section above); the MetaPed log is read-only.
+  (see the 0.10.0 section above).
 
 Updating from alpha 4.x: replace the old file. Your old vicky-swap.ini is not
 read any more; the settings file is vicki-mod.ini.
@@ -206,11 +189,6 @@ row at the bottom.
               shops and Kerosene dress her and outfits are merged onto her;
               Off: she stays in the outfit above; On: raw pass-through (Lucia
               returns in cutscenes).
-  Skin        off / diagnose / mandy / filter (arrow keys cycle). diagnose
-              (default) logs her skin layers and decals; mandy and filter are two
-              ways to remove tattoos while she stays Vicki. NOTE: as of 0.9.9
-              none of the tattoo-removal routes work yet — the diagnose data is
-              still being collected. See docs/skin-routes.md.
   Swap places On: the real Vicki is shown as Lucia in story scenes.
   Mod         On, or Off (Lucia as the game has her).
   Menu key    F5, or the key that opens this menu. Enter, then press the key

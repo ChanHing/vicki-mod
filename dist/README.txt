@@ -1,4 +1,4 @@
-Vicki Mod 0.10.6 (alpha 5.1 + optimizations)
+Vicki Mod 0.10.7 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -220,3 +220,4 @@ TrustNo1 and Darner's contributors). The complete source of this build is in
 the vicki-mod-opt project.
 
 0.10.6 (from the beautyLu analysis, adapted): models or peds that are still streaming in are waited for up to model_wait_ms (default 3000; 0 = off) on the frame hook instead of being given up at once; redirect rules are revocable (each target/look change, mod off or new session drops pending retries and clears the story-made look, then restores the own look); log lines carry a [tag] partition (e.g. [wear], [story], [wait], [redirect], [debug]); F6 writes a read-only state snapshot to the log.
+0.10.7 (mask fix): a game/Kerosene-wardrobe outfit that already carries Vicki's own base body (e.g. a mask added to her look) is merged even with one or two garments and no full-body piece, so the mask and its other pieces show; the 3-garment minimum only applies to outfits built on Lucia's own body.

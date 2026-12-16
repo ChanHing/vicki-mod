@@ -1609,6 +1609,8 @@ impl Lead {
     /// skin has no clothes, so an outfit of one or two garments would leave her nearly naked where
     /// she had her whole look before. With `story_garments_files` the outfit's files are asked for
     /// in the next frame first, and the made look is given only at a request after that.
+    /// 0.10.7: an outfit that already holds most of Vicki's base skin (`carries_vicki_body`) is
+    /// merged even with one or two garments and no full-body piece.
     fn story_merge(&self, appearance: u64, pieces: &[(u32, u32)], need_full: bool) -> Option<u64> {
         let (id, filed) = (mem::u32(appearance as usize)?, mem::u32(appearance as usize + 4)?);
         let kind = mem::u32(appearance as usize + 8).unwrap_or(0);
@@ -1639,7 +1641,11 @@ impl Lead {
             }
             return None;
         }
-        if need_full && full.is_empty() && sorted.garments.len() < MIN_MERGE_GARMENTS {
+        // 0.10.7: an outfit that already carries Vicki's base body (her own wardrobe, with a
+        // mask or accessory just put on) is merged even with one or two garments: requiring a
+        // full-body garment there refused every single-piece change (seen 2026-12-16 22:30:
+        // mask, 1 garment cb02bf1c, "would merge (1 garments, no full-body garment)").
+        if need_full && full.is_empty() && sorted.garments.len() < MIN_MERGE_GARMENTS && !self.carries_vicki_body(pieces) {
             if story_once(id, filed, 6) {
                 say(format_args!(
                     "{} wears: story garments: outfit id {id:#010x} filed {filed:#010x}: would merge ({} garments, no full-body garment): [{}]; not merged, the worn look is put on",
@@ -1714,12 +1720,27 @@ impl Lead {
         Some(base)
     }
 
+    /// Vicki's base skin's pieces: the cached copy from the last make, else read now.
+    fn vicki_body_pieces(&self) -> Pieces {
+        let cached = self.base_pieces.lock().map(|b| b.clone()).unwrap_or_default();
+        if cached.is_empty() { self.skin_pieces().unwrap_or_default() } else { cached }
+    }
+
     /// Whether `pieces` hold Vicki's base skin's body (at least four of its pieces): such a look
     /// already has a body to show, even if its variants differ from the worn look's.
     fn has_vicki_body(&self, pieces: &[(u32, u32)]) -> bool {
-        let cached = self.base_pieces.lock().map(|b| b.clone()).unwrap_or_default();
-        let base = if cached.is_empty() { self.skin_pieces().unwrap_or_default() } else { cached };
+        let base = self.vicki_body_pieces();
         !base.is_empty() && pieces.iter().filter(|p| base.contains(p)).count() >= 4
+    }
+
+    /// 0.10.7: whether `pieces` hold most of Vicki's base skin (a composed outfit the game
+    /// already built on Vicki's own body, e.g. a mask or other wardrobe piece added to what
+    /// she wears). Its other pieces are her own wardrobe and extras, so merging it needs no
+    /// full-body garment to keep her dressed (the MIN_MERGE_GARMENTS rule is for outfits
+    /// built on Lucia's own body).
+    fn carries_vicki_body(&self, pieces: &[(u32, u32)]) -> bool {
+        let base = self.vicki_body_pieces();
+        !base.is_empty() && pieces.iter().filter(|p| base.contains(p)).count() * 2 >= base.len()
     }
 
     /// TEST, story garments: Vicki's base skin's pieces plus the garments of the game's outfit at

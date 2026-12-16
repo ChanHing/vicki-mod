@@ -53,7 +53,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.4 (0.10.3 + the skin module and the per-frame MetaPed diagnostic removed — the tattoos live in the game's native layers, no mod-side route ever removed them + look pieces are an LRU of 8192 + the state hooks do nothing unless research = on, and the TEST 20 dead code is gone)";
+const VERSION: &str = "Vicki Mod 0.10.5 (0.10.4 + the one-second re-dress after a story merge is given to the ped the game actually dressed, not to the local-player pointer that is not that ped in a story scene, so the made story look is taken and its clothes show)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;

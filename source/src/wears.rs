@@ -322,6 +322,11 @@ pub struct Lead {
     story_stale: AtomicBool,
     story_look: AtomicUsize,
     story_key: Mutex<Option<(u32, u32)>>,
+    /// The last ped the game dressed in the made story look (0: none yet this session).
+    /// The one-second re-dress after a merge is given to this ped: in a story scene the
+    /// game's local-player pointer is not the ped it dresses (0.10.3 log: "the ped is NOT
+    /// the local player"), so `dress_player` gave up and the re-dress never took place.
+    story_ped: AtomicU64,
     story_pieces: Mutex<Pieces>,
     /// The pieces of the last composed look left as it is (the lead's current Vicki look), and
     /// the look that was worn before the current story outfit was merged. A copy of the old
@@ -376,6 +381,7 @@ impl Lead {
             story_stale: AtomicBool::new(false),
             story_look: AtomicUsize::new(0),
             story_key: Mutex::new(None),
+            story_ped: AtomicU64::new(0),
             story_pieces: Mutex::new(Vec::new()),
             kept_pieces: Mutex::new(Vec::new()),
             story_prev: Mutex::new(Vec::new()),
@@ -631,6 +637,13 @@ impl Lead {
             say(format_args!("  the player is not {} now: it shows when the game next dresses them", self.name));
             return true;
         }
+        self.dress_ped(player, look, what)
+    }
+
+    /// Lays `what` on `player` through the game's own wrapper. `player` is a ped of the
+    /// lead's model: the local player, or the ped the game last dressed in the made story
+    /// look (which in a story scene is not the pointer `local_player()` holds).
+    fn dress_ped(&self, player: u64, look: usize, what: &str) -> bool {
         // SAFETY: two of the game's routines with the arguments its own code gives them.
         let (record_of, dress): (OutfitRecordOf, Dress) = unsafe { (std::mem::transmute(at(OUTFIT_RECORD_OF)), std::mem::transmute(at(DRESS))) };
         // SAFETY: as above, on the game's own thread.
@@ -642,8 +655,25 @@ impl Lead {
         let blocks = [[0u8; 32]; 2];
         // SAFETY: as above; the blocks are ours and empty.
         let done = unsafe { dress(player, look as *const u8, 2, token, blocks[0].as_ptr(), blocks[1].as_ptr()) };
-        say(format_args!("  the game was asked to dress the player's ped at {player:#x} in {what}: {}", if done != 0 { "taken" } else { "refused" }));
+        say(format_args!("  the game was asked to dress the ped at {player:#x} in {what}: {}", if done != 0 { "taken" } else { "refused" }));
         done != 0
+    }
+
+    /// The one-second re-dress after a story merge: the ped the game last dressed in the
+    /// made story look, if it is still a ped of this lead's model; else the local player as
+    /// before. 0.10.5: in a story scene `local_player()` is 0 or something else, and the
+    /// re-dress (which the first cutscene needs: the made look's files may not be in at the
+    /// first dress yet) never happened.
+    fn dress_story_ped(&self, look: usize, what: &str) -> bool {
+        let ped = self.story_ped.load(Relaxed);
+        if ped >= 0x1_0000 {
+            let model = mem::u64(ped as usize + 0x20);
+            let theirs = self.body_theirs() && model == Some(self.other_record.load(Relaxed) as u64);
+            if model == Some(self.record.load(Relaxed) as u64) || theirs {
+                return self.dress_ped(ped, look, what);
+            }
+        }
+        self.dress_player(look, what)
     }
 
     /// After a change of the character or of the look, or the mod turned on: the look asked
@@ -1507,6 +1537,8 @@ impl Lead {
         if let Ok(mut key) = self.story_key.lock() {
             *key = Some((id, filed));
         }
+        // A new made look: the ped captured for the one before is not the one to re-dress.
+        self.story_ped.store(0, Relaxed);
         if let Ok(mut old) = self.story_prev.lock() {
             *old = prev;
         }
@@ -1879,6 +1911,7 @@ unsafe extern "C" fn outfit_entered(regs: *mut Regs) {
         // TEST, story garments: our made look. Its files are not asked for (`files_this_session`
         // would ask for them: the Darner crash path).
         Some(look) if settings::story_garments() && lead.story_look.load(Relaxed) != 0 && look == lead.story_look.load(Relaxed) as u64 => {
+            lead.story_ped.store(regs.rcx, Relaxed);
             let player = local_player();
             let what = format!(
                 "dressed in Vicki with the game's garments (the ped is {})",
@@ -1898,7 +1931,15 @@ unsafe extern "C" fn outfit_entered(regs: *mut Regs) {
             wears_said(lead, if wearing { "dressed in the other look" } else { "dressed in their own default look" }, regs.rdx, regs.rcx, regs.ret);
             regs.rdx = look;
         }
-        None if wearing => wears_said(lead, "dressed in a look left as it is", regs.rdx, regs.rcx, regs.ret),
+        None if wearing => {
+            if settings::story_garments() {
+                let made = lead.story_look.load(Relaxed);
+                if made != 0 && mem::u64(made).is_some_and(|m| m != 0 && mem::u64(regs.rdx as usize) == Some(m)) {
+                    lead.story_ped.store(regs.rcx, Relaxed);
+                }
+            }
+            wears_said(lead, "dressed in a look left as it is", regs.rdx, regs.rcx, regs.ret);
+        }
         None => {}
     }
 }
@@ -2606,6 +2647,7 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
         // TEST, story garments: the made look went with the session before too (its 16 bytes
         // stay ours); its state is given back when the next one is made.
         lead.story_stale.store(true, Relaxed);
+        lead.story_ped.store(0, Relaxed);
         if let Ok(mut key) = lead.story_key.lock() {
             *key = None;
         }
@@ -2667,32 +2709,41 @@ fn story_tick() {
         }
         say(format_args!("{} wears: story garments: the request for those files came back", lead.name));
     }
-    let Ok(mut merged) = STORY_MERGED.lock() else {
-        return;
-    };
+    let mut dress: Option<usize> = None;
     let mut done = false;
-    if let Some((when, said, stage)) = merged.as_mut() {
-        let since = when.elapsed();
-        // The merge's own line was written before `said` was taken.
-        let more = WEARS_SAID.load(Relaxed).saturating_sub(*said);
-        if *stage == 0 && since >= std::time::Duration::from_secs(1) {
-            *stage = 1;
-            say(format_args!("story garments: 1 s after the merge the game has asked to dress a lead {more} more times (\"wears\" lines since)"));
-            // TEST 3: at the first dress the garments' files may not be in yet (test 2: no prison
-            // clothes in the first cutscene, there at the second dress 18 s later). Dressed again
-            // once, a second on, in the same made look (asked again, it is left as it is).
-            let lucia = &LEADS[0];
-            let look = lucia.story_look.load(Relaxed);
-            if look != 0 && mem::u64(look).is_some_and(|m| m != 0) {
-                lucia.dress_player(look, "Vicki with the story garments, again (their files asked a second ago)");
+    {
+        let Ok(mut merged) = STORY_MERGED.lock() else {
+            return;
+        };
+        if let Some((when, said, stage)) = merged.as_mut() {
+            let since = when.elapsed();
+            // The merge's own line was written before `said` was taken.
+            let more = WEARS_SAID.load(Relaxed).saturating_sub(*said);
+            if *stage == 0 && since >= std::time::Duration::from_secs(1) {
+                *stage = 1;
+                say(format_args!("story garments: 1 s after the merge the game has asked to dress a lead {more} more times (\"wears\" lines since)"));
+                // TEST 3: at the first dress the garments' files may not be in yet (test 2: no
+                // prison clothes in the first cutscene, there at the second dress 18 s later).
+                // Dressed again once, a second on, in the same made look (asked again, it is
+                // left as it is). 0.10.5: the lock is let go before the game's dress call, whose
+                // hooks re-enter this module (a story ped dressed in the made look must not
+                // meet a held STORY_MERGED).
+                let lucia = &LEADS[0];
+                let look = lucia.story_look.load(Relaxed);
+                if look != 0 && mem::u64(look).is_some_and(|m| m != 0) {
+                    dress = Some(look);
+                }
+            } else if *stage == 1 && since >= std::time::Duration::from_secs(5) {
+                say(format_args!("story garments: 5 s after the merge the game has asked to dress a lead {more} more times (\"wears\" lines since)"));
+                done = true;
             }
-        } else if *stage == 1 && since >= std::time::Duration::from_secs(5) {
-            say(format_args!("story garments: 5 s after the merge the game has asked to dress a lead {more} more times (\"wears\" lines since)"));
-            done = true;
+        }
+        if done {
+            *merged = None;
         }
     }
-    if done {
-        *merged = None;
+    if let Some(look) = dress {
+        LEADS[0].dress_story_ped(look, "Vicki with the story garments, again (their files asked a second ago)");
     }
 }
 

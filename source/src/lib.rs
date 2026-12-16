@@ -53,7 +53,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.8 (0.10.7 + a composed wardrobe/shop or bike outfit on Vicki's body whose clothes are not in our catalogue is merged onto her base skin with its extra pieces kept, instead of being left as it is and showing the default skin)";
+const VERSION: &str = "Vicki Mod 0.10.7 (0.10.6 + a wardrobe outfit that already carries Vicki's base body, e.g. a mask added to her look, merges even with one or two garments and no full-body piece)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;

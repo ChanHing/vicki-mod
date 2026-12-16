@@ -3374,8 +3374,6 @@ pub fn install(base: usize) -> Result<(), String> {
         Err(why) => say(format_args!("test 12: the hook on dress-from-state was not placed: {why}")),
     }
     say(format_args!("{} hooks placed (dress, build, repeat filter, session, every frame; research: add-a-piece, the watch)", patches.len()));
-    // Skin hooks (0.9.6+): independent of the dress hooks, and placed with the same batch.
-    crate::skin::install(base, &mut patches);
     hook::write_live(&patches)?;
     Ok(())
 }
@@ -3396,5 +3394,4 @@ pub fn code_ready(base: usize) -> bool {
         && check(CREATE_PLAYER, &CREATE_PLAYER_PROLOGUE)
         && call(WRAPPER_DRESS_SITE, APPLY_OUTFIT)
         && call(EVERY_FRAME_SITE, EVERY_FRAME_TARGET)
-        && crate::skin::code_ready(base)
 }

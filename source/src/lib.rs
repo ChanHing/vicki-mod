@@ -19,10 +19,8 @@ mod exports;
 mod hook;
 mod iat;
 mod mem;
-mod metaped;
 mod roster;
 mod settings;
-mod skin;
 mod ui;
 // 0.10.0: the 0.9.8 dress hooks are back. Kerosene's Wardrobe calls the game's own dress
 // path; the hooks let its composed outfits through and `worn_under` merges their garments
@@ -273,7 +271,6 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     if let Some(line) = settings::reload() {
         log(&line);
     }
-    metaped::init(game);
     // The hooks: once the code at every hook's place has been as this build has it for 3 s
     // (the runtime may still be setting the code up right after the image appears).
     let mut steady = 0;
@@ -310,7 +307,6 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         }
         // Test 22: what "body: theirs" lent to a character's record goes back after a few seconds.
         wears::body_give_back(None, true);
-        metaped::tick();
         std::thread::sleep(Duration::from_millis(500));
     }
 }

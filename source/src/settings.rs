@@ -196,6 +196,12 @@ static STORY_GARMENTS: AtomicBool = AtomicBool::new(true);
 /// code has ever asked for the files of an outfit the game composed (kind 3), and the one time it
 /// was done (the Darner rule of 2026-12-03) the game broke inside that request.
 static STORY_GARMENTS_FILES: AtomicBool = AtomicBool::new(false);
+/// 0.10.4: the state hooks (finish-a-state, merge-states, dress-from-state) stay placed either
+/// way, but with this off (the default) they do nothing: no composer lock, no traversal, no log
+/// line. On (research = on) they log what the game puts together and from which state — for
+/// debugging a wardrobe merge. `fit_states` and the "fill a state from a ped" pair are gone
+/// with the wardrobe OFF fix they served (TEST_20, never shipped on).
+static RESEARCH: AtomicBool = AtomicBool::new(false);
 /// Whether Lucia has ever played as another character with this settings file. Only then does
 /// the mod give her her own look back when she is herself again (`wears::Lead::worn`, "the way
 /// back"). Before alpha 1.3.1 that ran for everyone, also with nothing chosen yet: a report of
@@ -369,90 +375,15 @@ pub fn story_garments_files() -> bool {
     STORY_GARMENTS_FILES.load(Relaxed)
 }
 
+/// 0.10.4: whether the state hooks do anything (see [`RESEARCH`]).
+pub fn research() -> bool {
+    RESEARCH.load(Relaxed)
+}
+
 /// The format version of `vicki-mod.ini`. Bumped whenever a default changes in a way an old
 /// file would silently override. 3 = the body-shape sliders were removed (Kerosene's Body
 /// Shape owns the fat/muscle/size controls); old files are rewritten once without them.
-const INI_VERSION: u32 = 3;
-
-/// Skin overlay mode: 0 off, 1 diagnose (default), 2 Mandy's tattoo-free skin, 3 filter the keys
-/// in `tattoo_keys`. Two independent routes to "no tattoos, still Vicki"; see `skin.rs`.
-static SKIN_MODE: AtomicU8 = AtomicU8::new(1);
-/// Hex keys of the skin overlay layers to drop in mode 3, from the ini.
-static TATTOO_KEYS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-/// Composer model hash a route is limited to (0 = every character), from the ini.
-static SKIN_MODEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-pub fn skin_mode() -> u8 {
-    SKIN_MODE.load(Relaxed)
-}
-
-pub fn skin_mode_word(mode: u8) -> &'static str {
-    match mode {
-        0 => "off",
-        2 => "mandy",
-        3 => "filter",
-        4 => "auto",
-        _ => "diagnose",
-    }
-}
-
-pub fn set_skin_mode(mode: u8) {
-    let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
-    let m = mode.clamp(0, 4);
-    SKIN_MODE.store(m, Relaxed);
-    crate::skin::set_mode(m);
-    save();
-}
-
-pub fn tattoo_keys_text() -> String {
-    TATTOO_KEYS
-        .lock()
-        .map(|v| v.iter().map(|k| format!("{k:08x}")).collect::<Vec<_>>().join(","))
-        .unwrap_or_default()
-}
-
-/// Writes the discovered decal keys into the ini's `tattoo_keys` line (mode 4 "auto" in
-/// `skin.rs`), keeping every other line as it is. Written through a temp file + rename so a
-/// concurrent read (the hot reload) never sees a half-written file.
-pub fn save_tattoo_keys(keys: &[u32]) {
-    let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
-    let path = match file() {
-        Some(p) => p,
-        None => return,
-    };
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let line = format!(
-        "tattoo_keys = {}",
-        keys.iter().map(|k| format!("{k:08x}")).collect::<Vec<_>>().join(",")
-    );
-    let mut out: Vec<String> = Vec::new();
-    let mut replaced = false;
-    for l in text.lines() {
-        let key = l.split('=').next().map(|k| k.trim().to_ascii_lowercase()).unwrap_or_default();
-        if key == "tattoo_keys" {
-            if !replaced {
-                out.push(line.clone());
-                replaced = true;
-            }
-        } else {
-            out.push(l.to_string());
-        }
-    }
-    if !replaced {
-        out.push(line);
-    }
-    let joined = out.join("\r\n") + "\r\n";
-    let tmp = path.with_extension("ini.tmp");
-    if std::fs::write(&tmp, joined).is_err() {
-        return;
-    }
-    let _ = std::fs::rename(&tmp, &path);
-}
-
-pub fn skin_model_text() -> String {
-    let m = SKIN_MODEL.load(Relaxed);
-    if m == 0 { String::new() } else { format!("{m:016x}") }
-}
+const INI_VERSION: u32 = 4;
 
 const HEAD: &str = "\
 ; The Vicki Mod. Read again while the game runs: a saved change takes effect in about a second,
@@ -475,9 +406,8 @@ const HEAD: &str = "\
 ; lucia_was_swapped, jason_was_swapped: kept by the mod (yes once that lead has played as someone else: only then is their own look given back).
 ; story_garments: on (default), with the wardrobe on, Vicki wears the prison outfit in the opening on her own face, hair and body; off, her own look there as before.
 ; story_garments_files: leave off (a test switch).
-; skin: diagnose (default, logs the skin overlay keys and the ped's MetaPed components to vicki-mod.log), off, mandy (Mandy's nine tattoo-free skin layers, Vicki's face/body kept), filter (drop the layers in tattoo_keys), or auto (finds every decal key on Vicki by itself — tattoos, makeup and scars alike, the keys carry no kind — writes them to tattoo_keys below and drops them: no hand-collected hashes needed; the decoration hook must identify her for that). Set from F5.
-; tattoo_keys: comma-separated 8-digit hex overlay keys to drop when skin=filter or skin=auto. With skin=auto the mod writes this line itself; hand-set keys are kept when you switch to filter.
-; skin_model: 16-digit hex composer model hash a route is limited to (0 = all characters). Set from the model= field in the diagnose log so other characters are untouched.
+; research: off (default), the state hooks (finish-a-state, merge-states, dress-from-state)
+;   stay placed but do nothing; on, they log what the game puts together and from which state.
 ";
 
 pub fn file() -> Option<PathBuf> {
@@ -487,7 +417,7 @@ pub fn file() -> Option<PathBuf> {
 fn text_now() -> String {
     let head: String = HEAD.lines().map(|l| format!("{l}\r\n")).collect();
     format!(
-        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nstory_garments_files = {}\r\nskin = {}\r\ntattoo_keys = {}\r\nskin_model = {}\r\nini_version = {}\r\n",
+        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nstory_garments_files = {}\r\nresearch = {}\r\nini_version = {}\r\n",
         if restore() { "off" } else { "on" },
         menu_key_name(),
         character(0).id,
@@ -508,16 +438,14 @@ fn text_now() -> String {
         recent_text(1),
         if story_garments() { "on" } else { "off" },
         if story_garments_files() { "on" } else { "off" },
-        skin_mode_word(skin_mode()),
-        tattoo_keys_text(),
-        skin_model_text(),
+        if research() { "on" } else { "off" },
         INI_VERSION,
     )
 }
 
 fn summary() -> String {
     format!(
-        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, story garments' files {}, skin {}, menu key {}",
+        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, story garments' files {}, research {}, menu key {}",
         if restore() { "OFF" } else { "ON" },
         character(0).name,
         look(0),
@@ -528,7 +456,7 @@ fn summary() -> String {
         if swap_places() { "ON" } else { "OFF" },
         if story_garments() { "ON" } else { "OFF" },
         if story_garments_files() { "ON" } else { "OFF" },
-        skin_mode_word(skin_mode()),
+        if research() { "ON" } else { "OFF" },
         menu_key_name()
     )
 }
@@ -578,40 +506,11 @@ pub fn reload() -> Option<String> {
             "swap_places" => PLACES.store(matches!(v.as_str(), "on" | "1"), Relaxed),
             "story_garments" => STORY_GARMENTS.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
             "story_garments_files" => STORY_GARMENTS_FILES.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
+            "research" => RESEARCH.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
             "menu_key" => {
                 if let Some(k) = parse_menu_key(&v) {
                     MENU_KEY.store(k, Relaxed);
                 }
-            }
-            "skin" => {
-                let m = match v.as_str() {
-                    "off" | "0" => 0,
-                    "mandy" => 2,
-                    "filter" => 3,
-                    "auto" => 4,
-                    _ => 1, // diagnose
-                };
-                SKIN_MODE.store(m, Relaxed);
-                crate::skin::set_mode(m);
-            }
-            "tattoo_keys" => {
-                // skin=auto discovers keys itself and writes them here; a hand-edited line must not
-                // wipe them mid-session (the tattoos would come back until the next new key).
-                if skin_mode() != 4 {
-                    let keys: Vec<u32> = v
-                        .split(',')
-                        .filter_map(|x| u32::from_str_radix(x.trim().trim_start_matches("0x"), 16).ok())
-                        .collect();
-                    crate::skin::set_tattoo_keys(keys.clone());
-                    if let Ok(mut t) = TATTOO_KEYS.lock() {
-                        *t = keys;
-                    }
-                }
-            }
-            "skin_model" => {
-                let m = u64::from_str_radix(v.trim_start_matches("0x"), 16).unwrap_or(0);
-                SKIN_MODEL.store(m, Relaxed);
-                crate::skin::set_only_model(m);
             }
             "lucia_body" => BODY[0].store(v == "theirs", Relaxed),
             "jason_body" => BODY[1].store(v == "theirs", Relaxed),

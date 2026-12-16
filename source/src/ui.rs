@@ -131,7 +131,6 @@ enum Item {
     Moves(usize),
     Places,
     Mod,
-    Skin,
     MenuKey,
 }
 
@@ -155,7 +154,7 @@ fn under(lead: usize) -> Vec<Item> {
 /// Vicki edition: only Vicki's outfit and wardrobe, swap places, the mod switch, and the key that
 /// opens the menu.
 fn items() -> Vec<Item> {
-    vec![Item::Outfit(0), Item::Wardrobe(0), Item::Skin, Item::Places, Item::Mod, Item::MenuKey]
+    vec![Item::Outfit(0), Item::Wardrobe(0), Item::Places, Item::Mod, Item::MenuKey]
 }
 
 /// Where everything of the main screen is: each item's place, each card's, and the height.
@@ -174,7 +173,7 @@ fn layout() -> (Vec<(Item, RECT)>, Vec<RECT>, i32) {
         cards.push(RECT { left: CARD_X, top, right: CARD_X + CARD_W, bottom: *y });
         *y += 8;
     };
-    card(vec![(Item::Outfit(0), ROW_H), (Item::Wardrobe(0), ROW_H), (Item::Skin, ROW_H)], &mut y);
+    card(vec![(Item::Outfit(0), ROW_H), (Item::Wardrobe(0), ROW_H)], &mut y);
     card(vec![(Item::Places, ROW_H), (Item::Mod, ROW_H), (Item::MenuKey, ROW_H)], &mut y);
     (places, cards, y + FOOT_H)
 }
@@ -245,7 +244,6 @@ fn item_text(item: Item) -> (&'static str, String) {
         ),
         Item::Places => ("Swap places", on_off(settings::swap_places())),
         Item::Mod => ("Mod", on_off(!settings::restore())),
-        Item::Skin => ("Skin", settings::skin_mode_word(settings::skin_mode()).to_string()),
         Item::MenuKey => ("Menu key", if capturing() { "Press a key...".into() } else { settings::menu_key_name() }),
     }
 }
@@ -283,13 +281,6 @@ fn item_help(item: Item) -> String {
             }
         }
         Item::Mod => if settings::restore() { "Lucia and Jason are as the game has them" } else { "On" }.into(),
-        Item::Skin => match settings::skin_mode() {
-            0 => "Skin untouched".into(),
-            2 => "Mandy's nine tattoo-free layers; Vicki's face and body stay".into(),
-            3 => format!("Drop the tattoo keys from the ini ({} set)", settings::tattoo_keys_text().split(',').filter(|s| !s.is_empty()).count()),
-            4 => "Auto: finds Vicki's tattoo keys, writes them to the ini and drops them".into(),
-            _ => "Log Vicki's skin layers to vicki-mod.log (run once, then send it)".into(),
-        },
         Item::MenuKey => {
             if capturing() {
                 "Press the new key for this menu (Escape: keep the old one)".into()
@@ -345,13 +336,6 @@ fn change(item: Item, step: i32) {
         Item::Mod => {
             settings::set_restore(!settings::restore());
             crate::log(&format!("menu: mod {}", if settings::restore() { "OFF" } else { "ON" }));
-        }
-        Item::Skin => {
-            // off -> diagnose -> auto -> mandy -> filter -> off (both directions wrap).
-            let cur = settings::skin_mode() as i32;
-            let next = (cur + if step > 0 { 1 } else { 4 }).rem_euclid(5) as u8;
-            settings::set_skin_mode(next);
-            crate::log(&format!("menu: skin {}", settings::skin_mode_word(next)));
         }
         Item::MenuKey => {
             // Enter on it waits for a key (see `capturing()`); the arrows do nothing to it.

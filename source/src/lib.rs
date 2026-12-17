@@ -53,7 +53,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.7 (0.10.6 + a wardrobe outfit that already carries Vicki's base body, e.g. a mask added to her look, merges even with one or two garments and no full-body piece)";
+const VERSION: &str = "Vicki Mod 0.10.8 (0.10.7 + all-or-nothing hook install: a patch that fails part-way rolls the hooks already written back and verifies them, so a failed install leaves the game unchanged)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;
@@ -320,7 +320,12 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         if steady >= 12 {
             match wears::install(game) {
                 Ok(()) => installed = true,
-                Err(e) => log_part(Part::Hook, &format!("the hooks were NOT placed, the mod stays off: {e}")),
+                Err(e) => {
+                    // write_live rolls back anything already written (see its Err text), so
+                    // the game runs unchanged; the menu and every-frame work stay off with it.
+                    log_part(Part::Hook, &format!("the hooks were NOT placed, the mod stays off: {e}"));
+                    log_part(Part::Mod, "the mod is off: no menu (F5) and no every-frame work was started");
+                }
             }
             break;
         }

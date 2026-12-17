@@ -219,6 +219,8 @@ struct AlignedContext(CONTEXT);
 /// Writes every patch with all other threads of the process suspended, and only when none of
 /// them stands inside the bytes being changed (else they are let go and it is tried again).
 /// Nothing is allocated while threads are suspended (one of them may hold the heap's lock).
+/// A failure part-way rolls back every patch already written (newest first) and reads the code
+/// back, so an `Err` means the game is left as it was, unless the message says ROLLBACK FAILED.
 pub fn write_live(patches: &[Patch]) -> Result<(), String> {
     for attempt in 0..50 {
         let threads = other_threads();
@@ -242,16 +244,27 @@ pub fn write_live(patches: &[Patch]) -> Result<(), String> {
                 }
             }
         }
-        // Nothing is allocated while the threads are held: a failure is kept as two fixed texts
-        // and made into a message after they run again.
-        let mut failed: Option<(&'static str, &'static str, usize)> = None;
+        // Nothing is allocated while the threads are held: a failure is kept as fixed texts
+        // and plain numbers, made into a message after they run again. A patch that fails
+        // after earlier ones were written rolls those back (newest first) and verifies every
+        // byte is back, still without allocating.
+        let mut failed: Option<(&'static str, &'static str, usize, usize, bool)> = None;
         if !inside {
-            for p in patches {
+            let mut written = 0usize;
+            for (i, p) in patches.iter().enumerate() {
                 // SAFETY: the game's mapped code; all other threads are suspended.
-                if let Err(why) = unsafe { write_code(p) } {
-                    failed = Some((p.what, why, p.at));
+                if let Err(why) = unsafe { replace(p.at, &p.expected, &p.new) } {
+                    for q in patches[..written].iter().rev() {
+                        // SAFETY: as above; these bytes are read back right after.
+                        let _ = unsafe { replace(q.at, &q.new, &q.expected) };
+                    }
+                    let restored = patches[..written]
+                        .iter()
+                        .all(|q| unsafe { same(q.at, &q.expected) });
+                    failed = Some((p.what, why, p.at, written, restored));
                     break;
                 }
+                written = i + 1;
             }
         }
         for &h in &suspended {
@@ -264,8 +277,16 @@ pub fn write_live(patches: &[Patch]) -> Result<(), String> {
         }
         if !inside {
             return match failed {
-                Some((what, why, at)) => Err(format!("{what}: {why} (at {at:#x})")),
                 None => Ok(()),
+                Some((what, why, at, 0, _)) => Err(format!(
+                    "{what}: {why} (at {at:#x}); no hook had been written, the game is unchanged"
+                )),
+                Some((what, why, at, written, true)) => Err(format!(
+                    "{what}: {why} (at {at:#x}); the {written} earlier hook(s) were rolled back and verified, the game is unchanged"
+                )),
+                Some((what, why, at, written, false)) => Err(format!(
+                    "{what}: {why} (at {at:#x}); ROLLBACK FAILED: {written} earlier hook(s) could not be restored, restart the game"
+                )),
             };
         }
         std::thread::sleep(std::time::Duration::from_millis(5 + attempt));
@@ -273,22 +294,30 @@ pub fn write_live(patches: &[Patch]) -> Result<(), String> {
     Err("a game thread stood inside the code to be changed every time".into())
 }
 
-/// Writes one patch if the bytes are still the expected ones. No allocation.
-unsafe fn write_code(p: &Patch) -> Result<(), &'static str> {
-    let here = unsafe { std::slice::from_raw_parts(p.at as *const u8, p.expected.len()) };
-    if here != p.expected.as_slice() {
+/// Whether the bytes at `at` are `bytes`. No allocation.
+unsafe fn same(at: usize, bytes: &[u8]) -> bool {
+    // SAFETY: the game's mapped code.
+    unsafe { std::slice::from_raw_parts(at as *const u8, bytes.len()) == bytes }
+}
+
+/// Writes `to` at `at` when the bytes there are still `from`. No allocation.
+unsafe fn replace(at: usize, from: &[u8], to: &[u8]) -> Result<(), &'static str> {
+    if from.len() != to.len() {
+        return Err("patch length mismatch");
+    }
+    if !unsafe { same(at, from) } {
         return Err("the bytes changed before they were written");
     }
     let mut old = 0;
     // SAFETY: the game's code range of this patch.
-    if unsafe { VirtualProtect(p.at as _, p.new.len(), PAGE_EXECUTE_READWRITE, &mut old) } == 0 {
+    if unsafe { VirtualProtect(at as _, to.len(), PAGE_EXECUTE_READWRITE, &mut old) } == 0 {
         return Err("VirtualProtect failed");
     }
     // SAFETY: writable now; every other thread is suspended and none is inside these bytes.
     unsafe {
-        std::ptr::copy_nonoverlapping(p.new.as_ptr(), p.at as *mut u8, p.new.len());
-        VirtualProtect(p.at as _, p.new.len(), old, &mut old);
-        FlushInstructionCache(GetCurrentProcess(), p.at as _, p.new.len());
+        std::ptr::copy_nonoverlapping(to.as_ptr(), at as *mut u8, to.len());
+        VirtualProtect(at as _, to.len(), old, &mut old);
+        FlushInstructionCache(GetCurrentProcess(), at as _, to.len());
     }
     Ok(())
 }

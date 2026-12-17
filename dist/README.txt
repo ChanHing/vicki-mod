@@ -1,4 +1,4 @@
-Vicki Mod 0.10.8 (alpha 5.1 + optimizations)
+Vicki Mod 0.10.9 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -222,3 +222,4 @@ the vicki-mod-opt project.
 0.10.6 (from the beautyLu analysis, adapted): models or peds that are still streaming in are waited for up to model_wait_ms (default 3000; 0 = off) on the frame hook instead of being given up at once; redirect rules are revocable (each target/look change, mod off or new session drops pending retries and clears the story-made look, then restores the own look); log lines carry a [tag] partition (e.g. [wear], [story], [wait], [redirect], [debug]); F6 writes a read-only state snapshot to the log.
 0.10.7 (mask fix): a game/Kerosene-wardrobe outfit that already carries Vicki's own base body (e.g. a mask added to her look) is merged even with one or two garments and no full-body piece, so the mask and its other pieces show; the 3-garment minimum only applies to outfits built on Lucia's own body.
 0.10.8 (install hardening): hook placement is all-or-nothing: if one patch fails part-way, the hooks already written are rolled back newest-first and read back against stock before the game's threads resume, so a failed install leaves the game unchanged (the log says "rolled back and verified", or "ROLLBACK FAILED ... restart the game" if a restore itself failed); no menu or every-frame work starts after a refused install.
+0.10.9 (refactor, no behaviour change): the story-outfit merge rules (sort_story, full_body, has_vicki_body, carries_vicki_body, story_gate, compose_story) moved to the new vicki-logic crate (source/logic), unit-tested on the host with `cargo test -p vicki-logic` (11 tests covering the 0.10.2 nails, 0.10.5 three-garment refusal and 0.10.7 Vicki-body merge); the DLL calls the same rules and its behaviour, logs and exports are unchanged. The two piece lists now live in source/logic/data/.

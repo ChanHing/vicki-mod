@@ -17,8 +17,11 @@
 //! outfit that holds none of her own body is replaced by her own default look). For Jason
 //! nothing is done when he wears no character.
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+
+use vicki_logic as logic;
+use vicki_logic::{StorySort, BASE_SKIN_OFF, LUCIA_BODY};
 
 use crate::hook::{self, Patch, Regs};
 use crate::mem;
@@ -97,19 +100,9 @@ const MOST_LOOKS: usize = 128;
 /// those places as well as of the lips, as the first reading of 2026-12-02 had it ("the
 /// chest's surface"), and the version the user chose then (test E) kept it.
 const VICKI_KEY: u64 = 0x6307_3d1e_e4a0_783a;
-const BASE_SKIN_OFF: [u32; 4] = [0x5981_b546, 0x5445_1fcd, 0x11a1_bdcf, 0xb987_1841];
 
 const LUCIA_KEY: u64 = 0x6b13_b6b4_3f95_9856;
 const JASON_KEY: u64 = 0xfbf1_dae4_1545_b75d;
-
-/// Lucia's own body parts (bodypart components of her wardrobe that cs_vicki's has not).
-#[rustfmt::skip]
-const LUCIA_BODY: [u32; 28] = [
-    0x0156_dbab, 0x06be_d6f8, 0x07d2_7af3, 0x144e_6ee3, 0x1c2a_333b, 0x1da9_07af, 0x202c_c73f, 0x343c_3d48,
-    0x4086_335a, 0x492e_ee75, 0x4940_0ca6, 0x5ba5_864b, 0x5ca5_6403, 0x5f68_91a8, 0x6675_a3a8, 0x998d_7603,
-    0x9b09_8d4e, 0xa4ee_28a8, 0xabc6_37da, 0xb669_3d58, 0xc4a5_0ff5, 0xc692_bc3f, 0xcd0b_9b15, 0xdc18_0dce,
-    0xdd50_0b66, 0xdde9_3772, 0xf058_5a87, 0xf4bb_0664,
-];
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static WEARS_SAID: AtomicU64 = AtomicU64::new(0);
@@ -151,88 +144,6 @@ static GUARDED: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
 static IN_TICK: AtomicBool = AtomicBool::new(false);
 static TICKS: AtomicU64 = AtomicU64::new(0);
 
-/// TEST (alpha 5.1 test 1), "story garments" (`settings::story_garments`, off unless the ini says
-/// on): our own list of which of Lucia's pieces are what (C:\VIctory\vicki-wear-pieces.txt, made
-/// on 2026-12-03 from our catalogues lucia.tsv and vicki.tsv; a letter and a component hash a
-/// line), and our own list of her full-body pieces (the catalogue's slot "dress", the jumpsuit
-/// d4b0de98/494554fc/06ac526e among them). Both are in the DLL, so nothing is read at run time.
-const WEAR_PIECES: &str = include_str!("wear-pieces.txt");
-const DRESS_PIECES: &str = include_str!("dress-pieces.txt");
-
-/// The lists above, sorted, read the first time they are needed: g Lucia's clothing, b her body
-/// parts, h her hair, and the full-body pieces (each a component hash).
-struct WearLists {
-    garment: Vec<u32>,
-    body: Vec<u32>,
-    hair: Vec<u32>,
-    dress: Vec<u32>,
-}
-static WEAR_LISTS: OnceLock<WearLists> = OnceLock::new();
-
-fn wear_lists() -> &'static WearLists {
-    WEAR_LISTS.get_or_init(|| {
-        let mut lists = WearLists { garment: Vec::new(), body: Vec::new(), hair: Vec::new(), dress: Vec::new() };
-        for line in WEAR_PIECES.lines() {
-            let mut words = line.split_whitespace();
-            let (Some(letter), Some(hash)) = (words.next(), words.next()) else { continue };
-            let Ok(hash) = u32::from_str_radix(hash, 16) else { continue };
-            match letter {
-                "g" => lists.garment.push(hash),
-                "b" => lists.body.push(hash),
-                "h" => lists.hair.push(hash),
-                _ => {}
-            }
-        }
-        for line in DRESS_PIECES.lines() {
-            let line = line.trim();
-            if line.starts_with('#') {
-                continue;
-            }
-            if let Ok(hash) = u32::from_str_radix(line, 16) {
-                lists.dress.push(hash);
-            }
-        }
-        for list in [&mut lists.garment, &mut lists.body, &mut lists.hair, &mut lists.dress] {
-            list.sort_unstable();
-            list.dedup();
-        }
-        lists
-    })
-}
-
-/// The pieces of one of the game's outfits sorted by our lists: Lucia's garments (kept), her body
-/// (in b or in `LUCIA_BODY`), her hair, and what is in none of our lists (9d40f390, for one, which
-/// is in most of her outfits; what it is is not known).
-struct StorySort {
-    garments: Pieces,
-    body: Pieces,
-    hair: Pieces,
-    unlisted: Pieces,
-}
-
-fn sort_story(pieces: &[(u32, u32)]) -> StorySort {
-    let lists = wear_lists();
-    let mut sorted = StorySort { garments: Vec::new(), body: Vec::new(), hair: Vec::new(), unlisted: Vec::new() };
-    for &piece in pieces {
-        let c = piece.0;
-        if lists.body.binary_search(&c).is_ok() || LUCIA_BODY.contains(&c) {
-            sorted.body.push(piece);
-        } else if lists.garment.binary_search(&c).is_ok() {
-            sorted.garments.push(piece);
-        } else if lists.hair.binary_search(&c).is_ok() {
-            sorted.hair.push(piece);
-        } else {
-            sorted.unlisted.push(piece);
-        }
-    }
-    sorted
-}
-
-/// Whether a piece is one of Lucia's full-body garments (a dress or a jumpsuit, by our catalogue).
-fn full_body(piece: &(u32, u32)) -> bool {
-    wear_lists().dress.binary_search(&piece.0).is_ok()
-}
-
 /// TEST 2: Lucia's ready-made story outfits (kind 4) that Vicki wears with her own face, hair and
 /// body: the prison outfit (seen in test 1, 2026-12-12).
 const STORY_OUTFITS: [u32; 1] = [0x9147_f2fe];
@@ -240,13 +151,6 @@ const STORY_OUTFITS: [u32; 1] = [0x9147_f2fe];
 /// The flashback from the prison window: Lucia's grey hoodie (seen 2026-12-12, look 0xa088917b
 /// and the game's own put-together 0x3d00fbce). An outfit with it and Lucia's hair gets Vicki's.
 const FLASHBACK_GARMENTS: [u32; 1] = [0xeaba_8bc0];
-
-/// 0.10.0 (direction A, Kerosene wardrobe): an outfit built on Lucia's own body is merged onto
-/// Vicki's base skin even without a full-body garment (dress/jumpsuit) when it carries at least
-/// this many of Lucia's garments (a top, bottoms, shoes and underwear of a wardrobe state).
-/// Kerosene's Wardrobe rebuilds the look from the character's inventory worn items, so every
-/// change arrives as such a composed outfit; requiring a dress there would drop every change.
-const MIN_MERGE_GARMENTS: usize = 3;
 
 /// Story-garment lines said once a session: (id, filed, which line).
 static STORY_SAID: Mutex<Vec<(u32, u32, u8)>> = Mutex::new(Vec::new());
@@ -1421,7 +1325,7 @@ impl Lead {
                     }
                 }
                 let has_body = pieces.as_ref().is_some_and(|p| self.has_vicki_body(p));
-                let lean = pieces.as_ref().is_some_and(|p| sort_story(p).garments.is_empty());
+                let lean = pieces.as_ref().is_some_and(|p| logic::sort_story(p, logic::wear_lists()).garments.is_empty());
                 let bodiless = pieces.is_some() && of > 0 && !hers && !has_body && held * 3 < of * 2;
                 let mut through = match mode {
                     Wardrobe::On => !bodiless,
@@ -1470,7 +1374,7 @@ impl Lead {
                 // The barber and every other outfit let through are left alone.
                 if through && story && mode != Wardrobe::Off {
                     if let Some(p) = pieces.as_ref() {
-                        let sorted = sort_story(p);
+                        let sorted = logic::sort_story(p, logic::wear_lists());
                         if !sorted.hair.is_empty() && p.iter().any(|x| FLASHBACK_GARMENTS.contains(&x.0)) {
                             let id = mem::u32(appearance as usize).unwrap_or(0);
                             if story_once(id, filed, 12) {
@@ -1518,7 +1422,7 @@ impl Lead {
                         // what she wears (seen in test 2, 20:55:38: id 0x3d00fbce, kind 3, 55
                         // pieces, its garments exactly the prison's four). Every garment of it
                         // already in our made look: merged as well, no full-body rule.
-                        let garments = sort_story(p).garments;
+                        let garments = logic::sort_story(p, logic::wear_lists()).garments;
                         let again = !garments.is_empty()
                             && self.story_look.load(Relaxed) != 0
                             && self.story_pieces.lock().is_ok_and(|made| garments.iter().all(|g| made.contains(g)));
@@ -1595,7 +1499,7 @@ impl Lead {
                     say(format_args!(
                         "{} wears: story garments: a ready-made look of Lucia's (kind 4, id {id:#010x} filed {filed:#010x}): not merged, would keep [{}]; the worn look is put on",
                         self.name,
-                        shown(&sort_story(&p).garments)
+                        shown(&logic::sort_story(&p, logic::wear_lists()).garments)
                     ));
                 }
             }
@@ -1621,8 +1525,8 @@ impl Lead {
         if story_failed(id, filed) {
             return None;
         }
-        let sorted = sort_story(pieces);
-        let full: Pieces = sorted.garments.iter().filter(|p| full_body(p)).copied().collect();
+        let sorted = logic::sort_story(pieces, logic::wear_lists());
+        let full: Pieces = sorted.garments.iter().filter(|p| logic::full_body(p, logic::wear_lists())).copied().collect();
         if story_once(id, filed, 5) {
             say(format_args!(
                 "{} wears: story garments: outfit id {id:#010x} filed {filed:#010x} kind {kind:#010x} ({} pieces, Lucia's body in it): garments kept [{}]; full-body among them [{}]; body dropped {}; hair dropped [{}]; not in our list, dropped [{}] (asked from: see the next \"Lucia wears\" line)",
@@ -1635,7 +1539,11 @@ impl Lead {
                 shown(&sorted.unlisted)
             ));
         }
-        if sorted.garments.is_empty() {
+        // The merge rule (0.10.5's three/full-body rule, 0.10.7's Vicki-body exception) is in
+        // `vicki_logic::story_gate`, unit-tested on the host; Vicki's base skin is only read
+        // when the earlier conditions hold.
+        let gate = logic::story_gate(pieces, &sorted, || self.vicki_body_pieces(), need_full, logic::wear_lists());
+        if gate == logic::StoryGate::NoGarments {
             if story_once(id, filed, 6) {
                 say(format_args!("{} wears: story garments: outfit id {id:#010x} filed {filed:#010x} has no garments: not merged, the worn look is put on", self.name));
             }
@@ -1645,7 +1553,7 @@ impl Lead {
         // mask or accessory just put on) is merged even with one or two garments: requiring a
         // full-body garment there refused every single-piece change (seen 2026-12-16 22:30:
         // mask, 1 garment cb02bf1c, "would merge (1 garments, no full-body garment)").
-        if need_full && full.is_empty() && sorted.garments.len() < MIN_MERGE_GARMENTS && !self.carries_vicki_body(pieces) {
+        if gate == logic::StoryGate::TooFewGarments {
             if story_once(id, filed, 6) {
                 say(format_args!(
                     "{} wears: story garments: outfit id {id:#010x} filed {filed:#010x}: would merge ({} garments, no full-body garment): [{}]; not merged, the worn look is put on",
@@ -1729,18 +1637,7 @@ impl Lead {
     /// Whether `pieces` hold Vicki's base skin's body (at least four of its pieces): such a look
     /// already has a body to show, even if its variants differ from the worn look's.
     fn has_vicki_body(&self, pieces: &[(u32, u32)]) -> bool {
-        let base = self.vicki_body_pieces();
-        !base.is_empty() && pieces.iter().filter(|p| base.contains(p)).count() >= 4
-    }
-
-    /// 0.10.7: whether `pieces` hold most of Vicki's base skin (a composed outfit the game
-    /// already built on Vicki's own body, e.g. a mask or other wardrobe piece added to what
-    /// she wears). Its other pieces are her own wardrobe and extras, so merging it needs no
-    /// full-body garment to keep her dressed (the MIN_MERGE_GARMENTS rule is for outfits
-    /// built on Lucia's own body).
-    fn carries_vicki_body(&self, pieces: &[(u32, u32)]) -> bool {
-        let base = self.vicki_body_pieces();
-        !base.is_empty() && pieces.iter().filter(|p| base.contains(p)).count() * 2 >= base.len()
+        logic::has_vicki_body(pieces, &self.vicki_body_pieces())
     }
 
     /// TEST, story garments: Vicki's base skin's pieces plus the garments of the game's outfit at
@@ -1757,29 +1654,10 @@ impl Lead {
             return None;
         };
         let kind = mem::u32(appearance as usize + 8).unwrap_or(0) & 0xf;
-        let mut all = base.clone();
-        for g in &sorted.garments {
-            if !all.contains(g) {
-                all.push(*g);
-            }
-        }
-        // 0.10.2: keep the requested outfit's other pieces that are not Vicki's base skin's:
-        // fingernails and toenails, piercings, accessories the catalogue does not list (seen
-        // 2026-12-15 22:53:38: 41102f7b and 4f4a1246 of the story outfit were dropped, so the
-        // nails changed in a wardrobe never showed). Only for a composed outfit (kind 3), which
-        // already holds Vicki's body; a ready-made look of Lucia's (kind 4) has her face and
-        // body in its unlisted pieces and those must not come onto Vicki. Vicki's own base
-        // clothes stay out (`BASE_SKIN_OFF`), and a piece already in is not added twice.
-        let mut extras: Pieces = Vec::new();
-        if kind == 3 {
-            for piece in &sorted.unlisted {
-                if BASE_SKIN_OFF.contains(&piece.0) || all.contains(piece) {
-                    continue;
-                }
-                extras.push(*piece);
-                all.push(*piece);
-            }
-        }
+        // Vicki's base skin, the outfit's garments, and 0.10.2's unlisted extras (nails,
+        // piercings, accessories) for a composed outfit (kind 3) only: see
+        // `vicki_logic::compose_story` for the rules and their tests.
+        let logic::StoryComposed { all, extras } = logic::compose_story(&base, sorted, kind);
         let prev = {
             let old = self.story_pieces.lock().map(|p| p.clone()).unwrap_or_default();
             if !old.is_empty() {

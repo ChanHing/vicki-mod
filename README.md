@@ -6,7 +6,7 @@ latest stable **v1.3.0**.
 
 ## Current version: 0.10.7 (from the 0.9.8 outfit-hook baseline: full dress/build/session/every-frame hooks restored + Kerosene wardrobe merge (direction A) + direction D: VODKA installer, damaged-look self-heal, docs + auto log summary; upstream Alpha 5.1 + preload + configurable menu key + A3 log + story outfits + 3-state wardrobe; body-shape sliders removed for Kerosene; ini hot reload; the skin module and the per-frame MetaPed diagnostic removed in 0.10.4 — the tattoos live in the game's native layers, no mod-side route ever removed them)
 
-Release file (last published): `VickyMod-0.10.5-windows.zip` (for-Darner/vicki-mod.dll, for-CNF/winmm.dll, Install for VODKA.cmd, README.txt, README-zh.txt)
+Release file (last published): `VickyMod-0.10.7-windows.zip` (for-Darner/vicki-mod.dll, for-CNF/winmm.dll, Install for VODKA.cmd, README.txt, README-zh.txt)
 
 Upstream check (2026-12-15): [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory/vicki-mod)
 still ends at **Alpha 5.1** (2026-12-13, commit `6ca8e71`), but the same author's successor

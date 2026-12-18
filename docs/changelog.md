@@ -3,6 +3,45 @@
 Historical notes for the build. The current version is described in the
 [README](../README.md).
 
+## 0.10.10
+
+The old direction — composing a "made look" offline (Vicki's base32 + the
+outfit's garments + unlisted extras, hand-kept piece lists and merge rules) —
+is retired. It kept colliding with the game's own MetaPed categories: two
+pieces of one category (the outfit's hair over Vicki's), a wrong face layer
+(Lucia's brows over Vicki's), or a missing hair after a kind-4 look, which
+showed as baldness, wrong hair colour and outfits that did not take.
+
+0.10.10 does what Kerosene does (its `metaped.cpp` / `looks.cpp`, read against
+the same 1.0.2.1 executable): the game's own outfit is let through as it is,
+and the live ped's MetaPed components are then compared category by category
+with Vicki's own person pieces — her 30 person categories captured from her
+live ped while she is in her own state (face anchors: brows, brow colour,
+lashes). One piece per category. Wrong pieces are taken off with the game's
+own `RemoveMetaPedItem`; missing ones are put on with `BuildItemKey` +
+`IsMetaPedAssetResident` / `RequestMetaPedAsset` + `DirectEquipItem`
+(mode 1). Additions run before removals, so a category is never left empty
+and a hairstyle is never taken off before its replacement is loaded — hair
+is never left off. Extra hair-family layers (alt/proxy hair, beards) are
+taken off and not replaced.
+
+Single pieces the player chooses (a look of kind 1 the game applies: a
+barber hairstyle, a hair colour, Kerosene's catalog pieces) are adopted into
+Vicki's person pieces instead of being reverted, so the game's repeated
+composed-look applications cannot undo a choice. A composed look (kind 3)
+replaces the ped's whole look; the pass re-adds the person pieces once the
+game's piece burst settles (350 ms of quiet), and logs what the ped then
+holds (hair, hair colour, brows, lashes) plus every live change (clothes and
+accessories the pass leaves alone).
+
+`wears.rs` lost the whole offline composition path (`story_merge`,
+`skin_pieces`, `vicki_body_pieces`, `story_made`, the `StorySort` rules, the
+whitelists) and `wear-pieces.txt` / `dress-pieces.txt` with it; the pure
+rules (person table, anchors, `person_diff`) live in `vicki-logic` and are
+pinned by 11 host tests. The wardrobe's `Auto` mode is now pure pass-through
+with the person pass fixing Vicki's categories; `Off` still puts the F5 look
+in place.
+
 ## 0.10.9
 
 - Extracted the outfit-merge rules from `wears.rs` into `source/logic`

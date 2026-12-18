@@ -1,32 +1,27 @@
-//! Pure outfit-merge decisions of the Vicki Mod: how a look's pieces are classified, whether a
-//! story outfit is merged onto Vicki's base skin, and what the made look is composed of.
+//! Pure rules of the Vicki Mod's MetaPed-based story dressing (no Windows API; tested on the
+//! host with `cargo test -p vicki-logic`).
 //!
-//! No Windows API and no game memory: this crate is compiled into the DLL (so the rules the
-//! game runs are the rules the tests cover) and tested on the host with `cargo test -p
-//! vicki-logic`. The cases in `tests` fix regressions seen in play, chiefly 0.10.5 and 0.10.7:
-//! a composed outfit on Vicki's own body with one or two garments (a mask added to her look)
-//! was refused by the three-garment rule, while the rule was meant for outfits built on
-//! Lucia's own body.
+//! 0.10.10 direction (Kerosene's): the game's outfit is let through as it is and the live ped's
+//! MetaPed components are then compared category by category. Vicki's own categories (body,
+//! head, face, hair, brows, lashes, ...) must hold her pieces; every other category (clothes,
+//! accessories, nails, piercings, ...) is left to the outfit. No more offline composition of a
+//! made look from hand-kept lists: one piece per category, the way the game's MetaPed system
+//! itself stores them.
+//!
+//! A piece here is `(item, pack)` — what a look's piece list holds: the component/item hash and
+//! the pack hash it comes from.
 
 use std::sync::OnceLock;
 
-/// A piece of a look: (component hash, wardrobe/variant hash). Both must match: the same
-/// component with another variant is another piece (never compare by component alone).
+/// A look piece: (item/component hash, pack hash).
 pub type Piece = (u32, u32);
-pub type Pieces = Vec<Piece>;
 
-/// Vicki's base skin is one look more than the game gives her (number 15, after her 0 to 14),
-/// made of her last look without its clothes and without her lipstick layer. The four: the
-/// bottoms `5981b546` and `54451fcd`, the mesh shrug `11a1bdcf`, the heels `b9871841`. NOT
-/// `4ddc4266`: the Darner builds' rule switched it off too ("her lipstick layer", for a pale
-/// patch on the upper lip), and test 1 of 2026-12-06 left it out: the colour on her nipples
-/// and between her legs was gone with it (the user; look 14 with the piece, on the same CNF
-/// 1.2.0, has the colour and clean lips). It is the colour layer of those places as well as
-/// of the lips, as the first reading of 2026-12-02 had it ("the chest's surface"), and the
-/// version the user chose then (test E) kept it.
+/// Vicki's base skin leaves these four clothes of her last look out (the bottoms `5981b546` and
+/// `54451fcd`, the mesh shrug `11a1bdcf`, the heels `b9871841`). NOT `4ddc4266`: it is the
+/// colour layer of the lips, nipples and between the legs and stays.
 pub const BASE_SKIN_OFF: [u32; 4] = [0x5981_b546, 0x5445_1fcd, 0x11a1_bdcf, 0xb987_1841];
 
-/// Lucia's own body parts (bodypart components of her wardrobe that cs_vicki's has not).
+/// Lucia's own body parts (bodypart components of her wardrobe that Vicki's has not).
 #[rustfmt::skip]
 pub const LUCIA_BODY: [u32; 28] = [
     0x0156_dbab, 0x06be_d6f8, 0x07d2_7af3, 0x144e_6ee3, 0x1c2a_333b, 0x1da9_07af, 0x202c_c73f, 0x343c_3d48,
@@ -35,466 +30,399 @@ pub const LUCIA_BODY: [u32; 28] = [
     0xdd50_0b66, 0xdde9_3772, 0xf058_5a87, 0xf4bb_0664,
 ];
 
-/// Our own list of which of Lucia's pieces are what (made on 2026-12-03 from our catalogues;
-/// a letter and a component hash a line). In the DLL, nothing is read at run time.
-pub const WEAR_PIECES: &str = include_str!("../data/wear-pieces.txt");
-/// Our own list of Lucia's full-body pieces (a dress or a jumpsuit), one component a line.
-pub const DRESS_PIECES: &str = include_str!("../data/dress-pieces.txt");
+/// The default pack every ordinary MetaPed piece comes from.
+pub const DEFAULT_PACK: u32 = 0x44e2_1c90;
 
-/// 0.10.0 (direction A): an outfit built on Lucia's own body is merged onto Vicki's base skin
-/// even without a full-body garment (dress/jumpsuit) when it carries at least this many of
-/// Lucia's garments. Kerosene's Wardrobe rebuilds the look from the character's inventory
-/// worn items, so every change arrives as such a composed outfit; requiring a dress there
-/// would drop every change.
-pub const MIN_MERGE_GARMENTS: usize = 3;
-
-/// `has_vicki_body`: at least this many of Vicki's base skin's pieces make a look already
-/// carry a body to show.
-pub const VICKI_BODY_MIN: usize = 4;
-
-/// The lists read, sorted and deduplicated: g Lucia's clothing, b her body parts, h her hair,
-/// and the full-body pieces (each a component hash).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WearLists {
-    pub garment: Vec<u32>,
-    pub body: Vec<u32>,
-    pub hair: Vec<u32>,
-    pub dress: Vec<u32>,
-}
-
-impl WearLists {
-    /// Reads the two lists as the DLL has them (same parsing as 0.10.0-0.10.8: lines starting
-    /// with `#` are skipped; `g`/`b`/`h` and a hex component on wear lines, a hex component on
-    /// dress lines).
-    pub fn from_text(wear: &str, dress: &str) -> WearLists {
-        let mut lists = WearLists { garment: Vec::new(), body: Vec::new(), hair: Vec::new(), dress: Vec::new() };
-        for line in wear.lines() {
-            let mut words = line.split_whitespace();
-            let (Some(letter), Some(hash)) = (words.next(), words.next()) else { continue };
-            let Ok(hash) = u32::from_str_radix(hash, 16) else { continue };
-            match letter {
-                "g" => lists.garment.push(hash),
-                "b" => lists.body.push(hash),
-                "h" => lists.hair.push(hash),
-                _ => {}
-            }
-        }
-        for line in dress.lines() {
-            let line = line.trim();
-            if line.starts_with('#') {
-                continue;
-            }
-            if let Ok(hash) = u32::from_str_radix(line, 16) {
-                lists.dress.push(hash);
-            }
-        }
-        for list in [&mut lists.garment, &mut lists.body, &mut lists.hair, &mut lists.dress] {
-            list.sort_unstable();
-            list.dedup();
-        }
-        lists
-    }
-
-    /// The lists shipped in the DLL.
-    pub fn shipped() -> WearLists {
-        WearLists::from_text(WEAR_PIECES, DRESS_PIECES)
-    }
-}
-
-static WEAR_LISTS: OnceLock<WearLists> = OnceLock::new();
-
-/// The shipped lists, parsed once.
-pub fn wear_lists() -> &'static WearLists {
-    WEAR_LISTS.get_or_init(WearLists::shipped)
-}
-
-/// The pieces of one of the game's outfits sorted by our lists: Lucia's garments (kept), her
-/// body (in b or in `LUCIA_BODY`), her hair, and what is in none of our lists (9d40f390, for
-/// one, which is in most of her outfits; what it is is not known).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StorySort {
-    pub garments: Pieces,
-    pub body: Pieces,
-    pub hair: Pieces,
-    pub unlisted: Pieces,
-}
-
-/// Classifies each piece into exactly one list, in the order body, garment, hair, unlisted.
-pub fn sort_story(pieces: &[Piece], lists: &WearLists) -> StorySort {
-    let mut sorted = StorySort { garments: Vec::new(), body: Vec::new(), hair: Vec::new(), unlisted: Vec::new() };
-    for &piece in pieces {
-        let c = piece.0;
-        if lists.body.binary_search(&c).is_ok() || LUCIA_BODY.contains(&c) {
-            sorted.body.push(piece);
-        } else if lists.garment.binary_search(&c).is_ok() {
-            sorted.garments.push(piece);
-        } else if lists.hair.binary_search(&c).is_ok() {
-            sorted.hair.push(piece);
-        } else {
-            sorted.unlisted.push(piece);
-        }
-    }
-    sorted
-}
-
-/// Whether a piece is one of Lucia's full-body garments (a dress or a jumpsuit, by our
-/// catalogue).
-pub fn full_body(piece: &Piece, lists: &WearLists) -> bool {
-    lists.dress.binary_search(&piece.0).is_ok()
-}
-
-/// Whether `pieces` hold at least [`VICKI_BODY_MIN`] of Vicki's base skin's pieces.
-pub fn has_vicki_body(pieces: &[Piece], base: &[Piece]) -> bool {
-    !base.is_empty() && pieces.iter().filter(|p| base.contains(p)).count() >= VICKI_BODY_MIN
-}
-
-/// 0.10.7: whether `pieces` hold most (at least half) of Vicki's base skin: a composed outfit
-/// the game already built on Vicki's own body, e.g. a mask or other wardrobe piece added to
-/// what she wears. Its other pieces are her own wardrobe and extras, so merging it needs no
-/// full-body garment to keep her dressed (the `MIN_MERGE_GARMENTS` rule is for outfits built
-/// on Lucia's own body). An empty `base` never counts.
-pub fn carries_vicki_body(pieces: &[Piece], base: &[Piece]) -> bool {
-    !base.is_empty() && pieces.iter().filter(|p| base.contains(p)).count() * 2 >= base.len()
-}
-
-/// What `story_merge` does with an outfit, after it has sorted the pieces: the three outcomes
-/// the log distinguishes (two refusals and a merge).
+/// One of Vicki's person categories: the MetaPed category hash (`definition + 0x54`) and the
+/// item (`definition + 0x50`) of Vicki's own piece in it, from her last look without the four
+/// `BASE_SKIN_OFF` clothes (the 32-piece base skin, read from the 2026-12-16 metaped dumps).
+///
+/// Categories: bodyuppers, bodylowers, eyecaps, eyes, heads, teeth, lashes, hair, skin/face
+/// layers (42c0027a, 312fa0f1, 766ef65a, 2b7f9bc8, 4758f393, 6a110f78, 06ace83b, af401fa6,
+/// 6dd0c267, 767601ee, e740422f, e52a2d00, e6ddd8d7, 1f4b44fb, 8f42dc14, 0458b227, 560bfb65),
+/// brow colour (bc5d1108), brow colour's other layer (bb5a1e47), brows (7c50ad43), hair colour
+/// (83bc550a) and lipstick (9f7ce58f).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StoryGate {
-    /// No garment of our catalogue in it: not merged, the worn look stays.
-    NoGarments,
-    /// `need_full`, no dress/jumpsuit, fewer than [`MIN_MERGE_GARMENTS`] garments and no
-    /// Vicki base body in it: not merged, the worn look stays (0.10.5 case).
-    TooFewGarments,
-    /// Its garments are merged onto Vicki's base skin.
-    Merge,
+pub struct PersonPiece {
+    pub cat: u32,
+    pub item: u32,
+    pub pack: u32,
 }
 
-/// The merge decision. `base` is only called when the earlier conditions hold (it may read
-/// Vicki's base skin), as `story_merge` did before; the checks are the ones of 0.10.7:
-/// `need_full && full.is_empty() && garments.len() < MIN_MERGE_GARMENTS &&
-/// !carries_vicki_body(pieces)`. `NoGarments` takes precedence over `TooFewGarments`.
-pub fn story_gate(
-    pieces: &[Piece],
-    sorted: &StorySort,
-    base: impl FnOnce() -> Pieces,
-    need_full: bool,
-    lists: &WearLists,
-) -> StoryGate {
-    if sorted.garments.is_empty() {
-        return StoryGate::NoGarments;
-    }
-    if need_full {
-        let full = sorted.garments.iter().any(|p| full_body(p, lists));
-        if !full && sorted.garments.len() < MIN_MERGE_GARMENTS && !carries_vicki_body(pieces, &base()) {
-            return StoryGate::TooFewGarments;
-        }
-    }
-    StoryGate::Merge
+const fn p(cat: u32, item: u32) -> PersonPiece {
+    PersonPiece { cat, item, pack: DEFAULT_PACK }
 }
 
-/// The pieces the made story look is built from.
+#[rustfmt::skip]
+pub const VICKI_PERSON: [PersonPiece; 30] = [
+    p(0x3817_131d, 0x0e90_6361), // bodyuppers
+    p(0x4492_5bfd, 0x322b_75c7), // bodylowers
+    p(0xf87b_a513, 0xadb2_06b7), // eyecaps
+    p(0xea24_b45e, 0xd8e9_5667), // eyes
+    p(0x378a_d10c, 0xe76e_e9cc), // heads
+    p(0x96ed_ae5c, 0x9a20_772d), // teeth
+    p(0x83a6_64e7, 0x4d15_6356), // lashes
+    p(0x864b_03ae, 0x49ac_91c5), // hair
+    p(0x42c0_027a, 0x85de_0416),
+    p(0x312f_a0f1, 0x9349_b1d7),
+    p(0x766e_f65a, 0x56c8_472f),
+    p(0xbc5d_1108, 0x1036_32d5), // brow colour
+    p(0x2b7f_9bc8, 0x3f39_c350),
+    p(0x4758_f393, 0xc05b_9e31),
+    p(0x6a11_0f78, 0x535c_3858),
+    p(0x06ac_e83b, 0x4a8d_f156),
+    p(0xaf40_1fa6, 0x3845_e72b),
+    p(0x6dd0_c267, 0x55bc_168d),
+    p(0x7676_01ee, 0x01f8_3d44),
+    p(0xe740_422f, 0x9187_134f),
+    p(0xe52a_2d00, 0x9c73_231c),
+    p(0xe6dd_d8d7, 0xc16b_785b),
+    p(0x1f4b_44fb, 0x0a47_80c5),
+    p(0x83bc_550a, 0x2ad6_cf0d), // hair colour
+    p(0x8f42_dc14, 0xce4d_ee0e),
+    p(0x0458_b227, 0xb6eb_5ca8),
+    p(0x560b_fb65, 0xc4f3_abea),
+    p(0x7c50_ad43, 0xb233_fc57), // brows
+    p(0xbb5a_1e47, 0x72c8_3830),
+    p(0x9f7c_e58f, 0x4ddc_4266), // lipstick
+];
+
+/// Hair-family categories other than [`HAIR_CAT`] (Kerosene's `kHair`: alt/proxy hair, beard):
+/// never Vicki's and taken off the ped whenever the person pass runs.
+pub const OTHER_HAIR_CATS: [u32; 5] = [0x7c36_89dc, 0xdcee_8c18, 0x44d2_709f, 0xb84d_b493, 0x85dc_8364];
+
+/// Vicki's brows, brow colour and lashes: a ped carrying all three of Vicki's is in Vicki's own
+/// state (her base look, a look made from it, or after the person pass), not on another
+/// character's face. The game's looks composed for a story/wardrobe outfit on Lucia's face carry
+/// Lucia's brow (`2e50b2e8`), brow colour (`776b20b8`) and lashes (`5305781b`) instead.
+pub const ANCHORS: [(u32, u32); 3] = [(0x7c50_ad43, 0xb233_fc57), (0xbc5d_1108, 0x1036_32d5), (0x83a6_64e7, 0x4d15_6356)];
+
+/// One component of the ped's live MetaPed look: its category (`definition + 0x54`) and item
+/// (`definition + 0x50`).
+pub type Live = (u32, u32);
+
+/// Whether the live look carries Vicki's brows, brow colour and lashes (see [`ANCHORS`]).
+pub fn is_vicki_face(live: &[Live]) -> bool {
+    ANCHORS.iter().all(|anchor| live.contains(anchor))
+}
+
+/// What the person pass does to a ped whose live look is `live` so that every one of Vicki's
+/// person categories holds the piece of `expected` (Vicki's snapshot, see [`VICKI_PERSON`]).
+///
+/// Order matters on the live ped: pieces in `add` go on first, and a wrong piece in one of
+/// Vicki's categories only enters `remove` once the expected piece is already on the ped
+/// beside it (the game adds a piece next to what is there). So a category is never left empty,
+/// and a hairstyle being swapped is never taken off before the new one is on (never bald).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoryComposed {
-    /// Vicki's base skin's pieces, then the outfit's garments not already in, then the kept
-    /// unlisted extras.
-    pub all: Pieces,
-    /// 0.10.2: the outfit's unlisted pieces that are not Vicki's own base clothes
-    /// (`BASE_SKIN_OFF`) and not already in `all`, kept only for a composed outfit (kind 3):
-    /// fingernails and toenails, piercings, accessories the catalogue does not list. A
-    /// ready-made look of Lucia's (kind 4) carries her face and body in its unlisted pieces,
-    /// which must not come onto Vicki.
-    pub extras: Pieces,
+pub struct PersonDiff {
+    /// Wrong pieces to take off a Vicki category that already holds the expected piece too
+    /// (keeps the expected piece). Never holds the expected piece itself.
+    pub remove: Vec<Live>,
+    /// Extra hair-family layers in [`OTHER_HAIR_CATS`] (alt/proxy hair, beard): taken off
+    /// whenever the pass runs; they never replace the main hair.
+    pub extras: Vec<Live>,
+    /// Vicki's pieces to put on (in `expected` order) for the categories that do not hold
+    /// their expected piece yet (missing, or another piece is there).
+    pub add: Vec<PersonPiece>,
 }
 
-/// Composes the made story look's piece list (what `story_made` feeds the game's composer).
-pub fn compose_story(base: &[Piece], sorted: &StorySort, kind: u32) -> StoryComposed {
-    let mut all = base.to_vec();
-    for g in &sorted.garments {
-        if !all.contains(g) {
-            all.push(*g);
-        }
+impl PersonDiff {
+    pub fn is_empty(&self) -> bool {
+        self.remove.is_empty() && self.extras.is_empty() && self.add.is_empty()
     }
-    let mut extras: Pieces = Vec::new();
-    if kind == 3 {
-        for piece in &sorted.unlisted {
-            if BASE_SKIN_OFF.contains(&piece.0) || all.contains(piece) {
-                continue;
+}
+
+/// Compares the live look with Vicki's expected person pieces, by MetaPed category: one piece
+/// per category. A category holding the expected item (alone or beside a wrong one) only has
+/// the wrong ones taken off; a category without it gets Vicki's piece added first, and the
+/// wrong piece already there is taken off in a later pass once Vicki's is on. A Vicki category
+/// with no expected piece is never forced. Other hair-family categories (alt/proxy hair, beard)
+/// are extra layers: taken off and not replaced by a second Vicki hair.
+pub fn person_diff(live: &[Live], expected: &[PersonPiece]) -> PersonDiff {
+    let mut remove = Vec::new();
+    let mut extras = Vec::new();
+    let mut add = Vec::new();
+    for e in expected {
+        let held: Vec<u32> = live.iter().filter(|&&(c, _)| c == e.cat).map(|&(_, i)| i).collect();
+        if held.len() == 1 && held[0] == e.item {
+            continue;
+        }
+        if held.contains(&e.item) {
+            // Vicki's piece is on: only the wrong ones beside it come off.
+            for i in held {
+                if i != e.item && !remove.contains(&(e.cat, i)) {
+                    remove.push((e.cat, i));
+                }
             }
-            extras.push(*piece);
-            all.push(*piece);
+        } else {
+            // Nothing of Vicki's in the category yet: put hers on first; what is there stays
+            // until hers is on (a hair or brow is never taken off first).
+            add.push(*e);
         }
     }
-    StoryComposed { all, extras }
+    for &(cat, item) in live {
+        if OTHER_HAIR_CATS.contains(&cat) && !extras.contains(&(cat, item)) && !remove.contains(&(cat, item)) {
+            extras.push((cat, item));
+        }
+    }
+    PersonDiff { remove, extras, add }
+}
+
+/// The expected person pieces in the shipped order.
+pub fn shipped_person() -> &'static [PersonPiece] {
+    &VICKI_PERSON
+}
+
+static SEED: OnceLock<Vec<PersonPiece>> = OnceLock::new();
+
+/// The seed snapshot: Vicki's own person pieces as shipped.
+pub fn seed_person() -> &'static [PersonPiece] {
+    SEED.get_or_init(|| VICKI_PERSON.to_vec())
+}
+
+/// Whether `pack` is the default pack (what `BuildItemKey` gets as 0).
+pub fn pack_arg(pack: u32) -> u32 {
+    if pack == DEFAULT_PACK { 0 } else { pack }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A Vicki base skin of `n` pieces, like the 32-piece one seen in the 2026-12-16 logs.
-    fn base(n: u32) -> Pieces {
-        (0..n).map(|i| (0x7000_0000 + i, 0x1000 + i)).collect()
+    fn live_from(expected: &[PersonPiece]) -> Vec<Live> {
+        expected.iter().map(|e| (e.cat, e.item)).collect()
     }
 
-    /// Three garments of our shipped list, none a dress/jumpsuit (all `g`, not in dress).
-    const GARMENTS: [Piece; 3] = [(0x0041_0e74, 1), (0x00a6_056c, 2), (0x012d_e0b7, 3)];
-
-    /// The real lists: parsed, sorted, unique, and holding the pieces named in our logs.
     #[test]
-    fn shipped_lists_are_parsed_and_sorted() {
-        let lists = wear_lists();
-        assert!(!lists.garment.is_empty());
-        assert!(!lists.body.is_empty());
-        assert!(!lists.hair.is_empty());
-        assert!(!lists.dress.is_empty());
-        for list in [&lists.garment, &lists.body, &lists.hair, &lists.dress] {
-            assert!(list.windows(2).all(|w| w[0] < w[1]), "sorted and deduplicated");
+    fn person_table_is_sorted_by_category_and_unique() {
+        let mut cats: Vec<u32> = VICKI_PERSON.iter().map(|p| p.cat).collect();
+        assert_eq!(VICKI_PERSON.len(), 30);
+        for p in &VICKI_PERSON {
+            assert!(cats.contains(&p.cat));
+            assert_eq!(p.pack, DEFAULT_PACK);
         }
-        // cb02bf1c: the one garment of the mask look of 0.10.7 (2026-12-16 22:30).
-        assert!(lists.garment.binary_search(&0xcb02_bf1c).is_ok());
-        // d4b0de98: the jumpsuit, in both the clothing and the full-body list.
-        assert!(lists.garment.binary_search(&0xd4b0_de98).is_ok());
-        assert!(lists.dress.binary_search(&0xd4b0_de98).is_ok());
-        // eaba8bc0: the flashback hoodie (garment, not full-body).
-        assert!(lists.garment.binary_search(&0xeaba_8bc0).is_ok());
-        assert!(lists.dress.binary_search(&0xeaba_8bc0).is_err());
-        // 5981b546: one of the four base-skin-off pieces, in Vicki's own list (v), so unlisted.
-        assert!(lists.garment.binary_search(&0x5981_b546).is_err());
-        assert!(lists.body.binary_search(&0x5981_b546).is_err());
-        assert!(lists.hair.binary_search(&0x5981_b546).is_err());
-        assert!(!LUCIA_BODY.contains(&0x5981_b546));
+        cats.sort_unstable();
+        cats.dedup();
+        assert_eq!(cats.len(), 30, "one piece per Vicki category");
+        for anchor in ANCHORS {
+            assert!(VICKI_PERSON.iter().any(|p| (p.cat, p.item) == anchor), "anchor {anchor:08x?} is a Vicki person piece");
+        }
+        for other in OTHER_HAIR_CATS {
+            assert!(!VICKI_PERSON.iter().any(|p| p.cat == other));
+        }
     }
 
     #[test]
-    fn sort_story_classifies_each_piece_once_in_order() {
-        let lists = WearLists::from_text(
-            "# comment\ng 00000001\nb 00000002\nh 00000003\nv 0000000f\ng 00000006\n",
-            "# dress\n00000006\n",
-        );
-        let pieces = vec![
-            (0x0000_0001, 0xa1),              // garment
-            (0x0000_0002, 0xa2),              // body by list b
-            (LUCIA_BODY[0], 0xa3),            // body by LUCIA_BODY
-            (0x0000_0003, 0xa4),              // hair
-            (0x0000_000f, 0xa5),              // v: unlisted
-            (0x0000_0009, 0xa6),              // unknown: unlisted
-            (0x0000_0006, 0xa7),              // garment and full-body
-        ];
-        let sorted = sort_story(&pieces, &lists);
-        assert_eq!(sorted.garments, vec![(1, 0xa1), (6, 0xa7)]);
-        assert_eq!(sorted.body, vec![(2, 0xa2), (LUCIA_BODY[0], 0xa3)]);
-        assert_eq!(sorted.hair, vec![(3, 0xa4)]);
-        assert_eq!(sorted.unlisted, vec![(0xf, 0xa5), (9, 0xa6)]);
-        assert_eq!(sorted.garments.len() + sorted.body.len() + sorted.hair.len() + sorted.unlisted.len(), pieces.len());
-        assert!(full_body(&(6, 0xa7), &lists));
-        assert!(!full_body(&(1, 0xa1), &lists));
+    fn seed_is_vickis_base_skin() {
+        let seed = seed_person();
+        assert_eq!(seed, &VICKI_PERSON[..]);
+        let items: Vec<u32> = seed.iter().map(|p| p.item).collect();
+        // The four face/hair layers the game's composed looks leave out.
+        for c in [0x49ac_91c5u32, 0x4d15_6356, 0xb233_fc57, 0x1036_32d5] {
+            assert!(items.contains(&c));
+        }
+        // The four clothes the base skin leaves out stay out.
+        for c in BASE_SKIN_OFF {
+            assert!(!items.contains(&c));
+        }
+        // Hair, brows, brow colour and lashes are person categories.
+        for cat in [0x864b_03aeu32, 0x7c50_ad43, 0xbc5d_1108, 0x83a6_64e7] {
+            assert!(seed.iter().any(|p| p.cat == cat));
+        }
     }
 
     #[test]
-    fn sort_story_body_wins_over_garment_when_both_lists_hold_the_component() {
-        let lists = WearLists::from_text("g 00000005\nb 00000005\n", "");
-        let sorted = sort_story(&[(5, 1)], &lists);
-        assert_eq!(sorted.body, vec![(5, 1)]);
-        assert!(sorted.garments.is_empty());
+    fn a_look_already_vickis_has_nothing_to_do() {
+        let live = live_from(&VICKI_PERSON);
+        assert!(is_vicki_face(&live));
+        let diff = person_diff(&live, &VICKI_PERSON);
+        assert!(diff.is_empty(), "{diff:?}");
     }
 
+    /// A story outfit on Lucia's face (the 2026-12-18 kind-3 looks): Vicki's body/face layers are
+    /// there, Lucia's brows `2e50b2e8`, brow colour `776b20b8` and lashes `5305781b` are on top,
+    /// and her hair/hair colour may be another character's. Vicki's three face layers come back
+    /// (and her base hair, not found in the live look), and Lucia's three are taken off; nothing
+    /// else on the ped is touched. A story look carries no Vicki hair at all in the log: the
+    /// person pass adds it.
     #[test]
-    fn body_counts_use_exact_pieces_and_their_boundaries() {
-        let b = base(32);
-        let half: Pieces = b[..16].to_vec();
-        let under_half: Pieces = b[..15].to_vec();
-        assert!(carries_vicki_body(&half, &b));
-        assert!(!carries_vicki_body(&under_half, &b));
-        // Same component with another variant does not count.
-        let other_variant: Pieces = b[..16].iter().map(|&(c, _)| (c, 0xdead)).collect();
-        assert!(!carries_vicki_body(&other_variant, &b));
-        // A base of 4: half is exactly 2.
-        let small = base(4);
-        assert!(carries_vicki_body(&small[..2], &small));
-        assert!(!carries_vicki_body(&small[..1], &small));
-        assert!(!carries_vicki_body(&small, &[]), "no base read yet never counts");
-
-        // has_vicki_body: 4 pieces, not 3, regardless of the base's size.
-        let top4: Pieces = b[..4].to_vec();
-        assert!(has_vicki_body(&top4, &b));
-        assert!(!has_vicki_body(&b[..3], &b));
-        assert!(!has_vicki_body(&top4, &[]));
-    }
-
-    /// 0.10.5 (2026-12-16 22:30): an outfit on Vicki's own body (32 base pieces) plus one
-    /// garment cb02bf1c was refused by the three-garment rule. 0.10.7 merges it.
-    #[test]
-    fn regression_0_10_7_single_garment_on_vicki_body_merges() {
-        let lists = wear_lists();
-        let base = base(32);
-        let mut pieces = base.clone();
-        pieces.push((0xcb02_bf1c, 0x1234));
-        let sorted = sort_story(&pieces, lists);
-        assert_eq!(sorted.garments, vec![(0xcb02_bf1c, 0x1234)]);
-
-        // Without knowing Vicki's base body this is the 0.10.5 refusal.
-        let refused = story_gate(&pieces, &sorted, Pieces::new, true, lists);
-        assert_eq!(refused, StoryGate::TooFewGarments);
-        // With Vicki's base skin read, it merges (0.10.7).
-        let merged = story_gate(&pieces, &sorted, || base.clone(), true, lists);
-        assert_eq!(merged, StoryGate::Merge);
-    }
-
-    /// An outfit built on Lucia's own body (her body parts, one garment, no dress/jumpsuit)
-    /// is still refused by the three-garment rule: it carries no Vicki base body.
-    #[test]
-    fn regression_0_10_5_lucia_body_single_garment_is_still_refused() {
-        let lists = wear_lists();
-        let pieces = vec![(LUCIA_BODY[0], 1), (0x0041_0e74, 2)];
-        let sorted = sort_story(&pieces, lists);
-        assert_eq!(sorted.body, vec![(LUCIA_BODY[0], 1)]);
-        assert_eq!(sorted.garments, vec![(0x0041_0e74, 2)]);
-        let gate = story_gate(&pieces, &sorted, || base(32), true, lists);
-        assert_eq!(gate, StoryGate::TooFewGarments);
-    }
-
-    #[test]
-    fn story_gate_thresholds_and_precedence() {
-        let lists = wear_lists();
-        let b = base(32);
-        let garment = |n: usize| -> Pieces { vec![GARMENTS[n]] };
-        let garments = |n: usize| -> Pieces { GARMENTS[..n].to_vec() };
-
-        // No garment at all: NoGarments, even when the look holds Vicki's base body.
-        let mut vicki = b.clone();
-        vicki.push((0x1234_5678, 9));
-        let sorted = sort_story(&vicki, lists);
-        assert!(sorted.garments.is_empty());
-        assert_eq!(story_gate(&vicki, &sorted, || b.clone(), false, lists), StoryGate::NoGarments);
-        assert_eq!(story_gate(&vicki, &sorted, || b.clone(), true, lists), StoryGate::NoGarments);
-
-        // Two garments, no Vicki body, no full-body piece, need_full: refused.
-        let two = garments(2);
-        let sorted = sort_story(&two, lists);
-        assert_eq!(story_gate(&two, &sorted, || b.clone(), true, lists), StoryGate::TooFewGarments);
-
-        // Three garments: merged.
-        let three = garments(3);
-        assert_eq!(sort_story(&three, lists).garments.len(), 3);
-        assert!(sort_story(&three, lists).garments.iter().all(|p| !full_body(p, lists)));
-        let sorted = sort_story(&three, lists);
-        assert_eq!(story_gate(&three, &sorted, || b.clone(), true, lists), StoryGate::Merge);
-
-        // One garment that is a dress/jumpsuit: merged without Vicki's body.
-        let dress = vec![(0xd4b0_de98, 7)];
-        let sorted = sort_story(&dress, lists);
-        assert_eq!(sorted.garments.len(), 1);
-        assert!(full_body(&dress[0], lists));
-        assert_eq!(story_gate(&dress, &sorted, || b.clone(), true, lists), StoryGate::Merge);
-
-        // need_full == false (the flashback path): one garment is merged.
-        let one = garment(0);
-        let sorted = sort_story(&one, lists);
-        assert_eq!(story_gate(&one, &sorted, || b.clone(), false, lists), StoryGate::Merge);
-    }
-
-    /// The base-skin reader is only called when the earlier conditions hold (calling it may
-    /// make and read Vicki's base look, which must not happen on every outfit).
-    #[test]
-    fn story_gate_reads_the_base_only_when_needed() {
-        let lists = wear_lists();
-        let one = vec![(0x0041_0e74, 1)];
-        let sorted = sort_story(&one, lists);
-        let mut called = false;
-        assert_eq!(
-            story_gate(&one, &sorted, || {
-                called = true;
-                base(32)
-            }, true, lists),
-            StoryGate::TooFewGarments
-        );
-        assert!(called);
-
-        // A full-body garment settles it before the base is read.
-        let dress = vec![(0xd4b0_de98, 7)];
-        let sorted = sort_story(&dress, lists);
-        let mut called = false;
-        assert_eq!(
-            story_gate(&dress, &sorted, || {
-                called = true;
-                base(32)
-            }, true, lists),
-            StoryGate::Merge
-        );
-        assert!(!called);
-
-        // Three garments settle it too.
-        let three: Pieces = GARMENTS.to_vec();
-        let sorted = sort_story(&three, lists);
-        let mut called = false;
-        assert_eq!(
-            story_gate(&three, &sorted, || {
-                called = true;
-                base(32)
-            }, true, lists),
-            StoryGate::Merge
-        );
-        assert!(!called);
-    }
-
-    #[test]
-    fn compose_keeps_extras_only_for_composed_outfits() {
-        let lists = WearLists::from_text("g 00000001\nh 00000003\n", "00000009\n");
-        // Base: a, plus one of the base-skin-off pieces (5981b546).
-        let base = vec![(0xa, 1), (BASE_SKIN_OFF[0], 1)];
-        let pieces = vec![
-            (0x0000_0001, 11),            // garment
-            (0xa, 1),                     // already in the base: not added twice
-            (0x0000_0003, 12),            // hair: never added
-            (0x0000_0007, 13),            // unlisted extra (kind 3 only)
-            (BASE_SKIN_OFF[0], 14),       // base-skin-off piece left out even as extra
-            (0x0000_0001, 11),            // a second time: once only
-        ];
-        let sorted = sort_story(&pieces, &lists);
-
-        let composed = compose_story(&base, &sorted, 3);
-        assert_eq!(composed.all, vec![(0xa, 1), (BASE_SKIN_OFF[0], 1), (1, 11), (7, 13)]);
-        assert_eq!(composed.extras, vec![(7, 13)]);
-
-        // A ready-made look of Lucia's (kind 4) takes no unlisted pieces at all.
-        let ready = compose_story(&base, &sorted, 4);
-        assert_eq!(ready.all, vec![(0xa, 1), (BASE_SKIN_OFF[0], 1), (1, 11)]);
-        assert!(ready.extras.is_empty());
-    }
-
-    /// 0.10.2 (2026-12-15 22:53): the story outfit's unlisted nails 41102f7b and 4f4a1246 were
-    /// dropped, so wardrobe changes of nails never showed; a composed outfit keeps them, a
-    /// ready-made one (Lucia's face and body among its unlisted pieces) must not.
-    #[test]
-    fn regression_0_10_2_composed_outfits_keep_nails_ready_made_do_not() {
-        let lists = wear_lists();
-        let base = base(16);
-        let nails = vec![(0x4110_2f7b, 0x55), (0x4f4a_1246, 0x56)];
-        let sorted = sort_story(&nails, lists);
-        assert_eq!(sorted.unlisted, nails);
-        assert!(sorted.garments.is_empty() && sorted.body.is_empty() && sorted.hair.is_empty());
-        let composed = compose_story(&base, &sorted, 3);
-        assert_eq!(composed.extras, vec![(0x4110_2f7b, 0x55), (0x4f4a_1246, 0x56)]);
-        let ready = compose_story(&base, &sorted, 4);
-        assert!(ready.extras.is_empty());
-        assert!(ready.all.iter().all(|p| p.0 != 0x4110_2f7b && p.0 != 0x4f4a_1246));
-    }
-
-    /// Every base piece is copied by value with its variant; the base list itself is not
-    /// modified by composition.
-    #[test]
-    fn compose_does_not_modify_the_base_and_keeps_piece_variants() {
-        let base = vec![(0xa, 1), (0xb, 2)];
-        let sorted = StorySort {
-            garments: vec![(0xc, 3), (0xb, 2)],
-            body: vec![],
-            hair: vec![],
-            unlisted: vec![],
+    fn regression_story_outfit_on_lucias_face_restores_vickis_person_categories() {
+        let mut live = live_from(&VICKI_PERSON);
+        let pos = |live: &mut Vec<Live>, cat: u32, item: u32| {
+            let at = live.iter().position(|&(c, _)| c == cat).expect("category present");
+            live[at] = (cat, item);
         };
-        let before = base.clone();
-        let composed = compose_story(&base, &sorted, 3);
-        assert_eq!(base, before);
-        assert_eq!(composed.all, vec![(0xa, 1), (0xb, 2), (0xc, 3)]);
+        pos(&mut live, 0x7c50_ad43, 0x2e50_b2e8); // Lucia's brows
+        pos(&mut live, 0xbc5d_1108, 0x776b_20b8); // Lucia's brow colour
+        pos(&mut live, 0x83a6_64e7, 0x5305_781b); // Lucia's lashes
+        pos(&mut live, 0x864b_03ae, 0x0c51_7518); // a hair item that is not Vicki's base
+        live.retain(|&(c, _)| c != 0x83bc_550a); // no Vicki hair colour
+        assert!(!is_vicki_face(&live), "not Vicki's own state");
+
+        let diff = person_diff(&live, &VICKI_PERSON);
+        // First pass: Vicki's five pieces go on; the look's wrong pieces stay beside them for
+        // now (never take a hair/brow off before Vicki's is on).
+        assert!(diff.remove.is_empty(), "{diff:?}");
+        assert!(diff.extras.is_empty(), "{diff:?}");
+        let got_add: Vec<u32> = diff.add.iter().map(|p| p.item).collect();
+        assert_eq!(got_add, vec![0x4d15_6356, 0x49ac_91c5, 0x1036_32d5, 0x2ad6_cf0d, 0xb233_fc57]);
+
+        // Second pass: Vicki's pieces are on beside the wrong ones; only the wrong ones come off.
+        for e in &diff.add {
+            live.push((e.cat, e.item));
+        }
+        let diff = person_diff(&live, &VICKI_PERSON);
+        let mut got_remove = diff.remove.clone();
+        got_remove.sort_unstable();
+        let mut want_remove = vec![
+            (0x7c50_ad43, 0x2e50_b2e8),
+            (0xbc5d_1108, 0x776b_20b8),
+            (0x83a6_64e7, 0x5305_781b),
+            (0x864b_03ae, 0x0c51_7518),
+        ];
+        want_remove.sort_unstable();
+        assert_eq!(got_remove, want_remove);
+        assert!(diff.add.is_empty());
+        assert!(diff.extras.is_empty());
+        assert!(!got_remove.contains(&(0x864b_03ae, 0x49ac_91c5)), "Vicki's hair is never in remove");
+        // After the wrong ones come off the look is Vicki's again and a pass is a no-op.
+        for &(cat, item) in &diff.remove {
+            live.retain(|&x| x != (cat, item));
+        }
+        assert!(is_vicki_face(&live));
+        assert!(person_diff(&live, &VICKI_PERSON).is_empty());
+
+        // The ped is dressed in the same clothes and accessories as before: none of their
+        // categories is in remove, extras or add.
+        for cat in [0x1b2a_e76c /* piercings */, 0x7939_aa29 /* rings */, 0xb7f3_eca1 /* nails */, 0x1d4c_528a /* pants */] {
+            assert!(!diff.remove.iter().any(|&(c, _)| c == cat));
+            assert!(!diff.extras.iter().any(|&(c, _)| c == cat));
+            assert!(!diff.add.iter().any(|p| p.cat == cat));
+        }
+    }
+
+    /// After the pass the live look is Vicki's again (ancestor state) and a second pass is a
+    /// no-op: no loop.
+    #[test]
+    fn pass_is_idempotent_and_restores_vicki_face() {
+        let mut live = live_from(&VICKI_PERSON);
+        live[7] = (0x864b_03ae, 0x0c51_7518);
+        live[27] = (0x7c50_ad43, 0x2e50_b2e8);
+        let diff = person_diff(&live, &VICKI_PERSON);
+        assert!(!diff.is_empty());
+        assert!(!is_vicki_face(&live));
+        // Apply the diff the way the live pass does: additions first, then removals.
+        for e in &diff.add {
+            live.push((e.cat, e.item));
+        }
+        let diff = person_diff(&live, &VICKI_PERSON);
+        for &(cat, item) in &diff.remove {
+            live.retain(|&x| x != (cat, item));
+        }
+        assert!(is_vicki_face(&live));
+        assert!(person_diff(&live, &VICKI_PERSON).is_empty());
+    }
+
+    /// A look with no body at all (clothes only): every Vicki category is missing and gets her
+    /// piece; the outfit's own pieces are untouched.
+    #[test]
+    fn bodiless_look_gets_every_vicki_person_piece() {
+        let live = vec![(0x1d4c_528a, 0x1111_1111), (0x9173_11a8, 0x2222_2222), (0x1b2a_e76c, 0x222a_479c)];
+        let diff = person_diff(&live, &VICKI_PERSON);
+        assert!(diff.remove.is_empty());
+        assert!(diff.extras.is_empty());
+        assert_eq!(diff.add.len(), 30);
+        assert!(!diff.add.iter().any(|p| p.cat == 0x1d4c_528a || p.cat == 0xb7f3_eca1 || p.cat == 0x1b2a_e76c));
+    }
+
+    /// The player's own barber choice (another hair item, e.g. `0c517518`, kept in the snapshot)
+    /// and the outfit's nails/piercings stay: only mismatches against the snapshot are fixed.
+    #[test]
+    fn snapshot_keeps_the_players_hair_and_the_outfits_accessories() {
+        let mut snapshot = VICKI_PERSON.to_vec();
+        snapshot[7].item = 0x0c51_7518; // barber hair
+        let mut live = live_from(&snapshot);
+        assert!(is_vicki_face(&live));
+        live.push((0xb7f3_eca1, 0x4110_2f7b)); // nails from the outfit
+        live.push((0x1b2a_e76c, 0x222a_479c)); // piercings
+        assert!(person_diff(&live, &snapshot).is_empty());
+
+        // A story look replaces the face: snapshot hair (barber's) comes back, not base hair.
+        live[1] = (0x4492_5bfd, 0x9999_9999);
+        live[27] = (0x7c50_ad43, 0x2e50_b2e8);
+        let diff = person_diff(&live, &snapshot);
+        let hair_add = diff.add.iter().find(|p| p.cat == 0x864b_03ae);
+        assert_eq!(hair_add.map(|p| p.item), None, "barber hair already on the ped");
+        assert!(diff.add.iter().any(|p| p.cat == 0x7c50_ad43 && p.item == 0xb233_fc57));
+        // The face pieces go on first; Lucia's brows come off only once Vicki's are on beside them.
+        assert!(diff.remove.is_empty(), "{diff:?}");
+        live.push((0x7c50_ad43, 0xb233_fc57));
+        let diff = person_diff(&live, &snapshot);
+        assert!(diff.remove.contains(&(0x7c50_ad43, 0x2e50_b2e8)));
+        assert!(!diff.remove.contains(&(0x7c50_ad43, 0xb233_fc57)));
+    }
+
+    /// Extra hair-family layers (alt/proxy hair, beard) from another character's look are taken
+    /// off and never replaced by a second Vicki hair: the same category as Vicki's own hair
+    /// (`864b03ae`) is not added twice when it already matches; a beard is only removed.
+    #[test]
+    fn other_hair_family_layers_are_taken_off_only() {
+        let mut live = live_from(&VICKI_PERSON);
+        live.push((0x44d2_709f, 0x1234_5678)); // beard
+        live.push((0x7c36_89dc, 0x8765_4321)); // althair
+        let diff = person_diff(&live, &VICKI_PERSON);
+        assert!(diff.add.is_empty());
+        assert!(diff.remove.is_empty());
+        assert_eq!(diff.extras, vec![(0x44d2_709f, 0x1234_5678), (0x7c36_89dc, 0x8765_4321)]);
+    }
+
+    /// Two items of the same Vicki category (the old offline merge's duplicate-category bug):
+    /// both are taken off (the wrong one) and one Vicki piece added; one matching piece is kept.
+    #[test]
+    fn duplicate_components_in_one_category_are_collapsed_to_one() {
+        let mut live = live_from(&VICKI_PERSON);
+        live.push((0x864b_03ae, 0x0c51_7518)); // a second hair beside Vicki's
+        let diff = person_diff(&live, &VICKI_PERSON);
+        // Only the extra hair comes off; Vicki's stays (it is never in remove).
+        assert_eq!(diff.remove, vec![(0x864b_03ae, 0x0c51_7518)]);
+        assert!(diff.add.is_empty());
+        assert!(diff.extras.is_empty());
+
+        // With no Vicki hair on, a second hair does not keep hers from being put on; the old
+        // hair stays until hers is on.
+        let live = vec![(0x864b_03ae, 0x0c51_7518), (0x864b_03ae, 0x0c51_7519)];
+        let diff = person_diff(&live, &VICKI_PERSON);
+        assert!(diff.remove.is_empty());
+        assert_eq!(diff.add.iter().filter(|p| p.cat == 0x864b_03ae).count(), 1);
+        assert_eq!(diff.add.iter().find(|p| p.cat == 0x864b_03ae).map(|p| p.item), Some(0x49ac_91c5));
+    }
+
+    /// A hairstyle swapped by the player (the snapshot now holds their hair `0x0c51_7518`):
+    /// the ped, whose game outfit carries another hair `0x96aa_2f0d` only, gets the snapshot
+    /// hair added first and the outfit's hair taken off only afterwards: never bald.
+    #[test]
+    fn hair_swap_adds_vickis_hair_before_taking_the_other_off() {
+        let mut snapshot = VICKI_PERSON.to_vec();
+        snapshot[7].item = 0x0c51_7518;
+        let mut live = live_from(&VICKI_PERSON);
+        live[7] = (0x864b_03ae, 0x96aa_2f0d);
+        let diff = person_diff(&live, &snapshot);
+        assert!(diff.remove.is_empty(), "the other hair is not taken off yet: {diff:?}");
+        assert_eq!(diff.add.len(), 1);
+        assert_eq!(diff.add[0].item, 0x0c51_7518);
+        // Once the player's hair is on beside it, the outfit's hair comes off and hers stays.
+        live.push((0x864b_03ae, 0x0c51_7518));
+        let diff = person_diff(&live, &snapshot);
+        assert_eq!(diff.remove, vec![(0x864b_03ae, 0x96aa_2f0d)]);
+        assert!(diff.add.is_empty());
+        live.retain(|&(c, i)| (c, i) != (0x864b_03ae, 0x96aa_2f0d));
+        assert!(person_diff(&live, &snapshot).is_empty());
+    }
+
+    #[test]
+    fn pack_argument_maps_default_pack_to_zero() {
+        assert_eq!(pack_arg(DEFAULT_PACK), 0);
+        assert_eq!(pack_arg(0x0265_94cd), 0x0265_94cd);
+        assert_eq!(pack_arg(0), 0);
     }
 }

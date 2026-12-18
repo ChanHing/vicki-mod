@@ -19,6 +19,7 @@ mod exports;
 mod hook;
 mod iat;
 mod mem;
+mod metaped;
 mod roster;
 mod settings;
 mod ui;
@@ -53,7 +54,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.9 (0.10.8 + outfit-merge rules moved to the tested vicki-logic crate: 11 host unit tests pin the 0.10.2 extras, the 0.10.5 three-garment rule and the 0.10.7 Vicki-body exception; no behaviour change)";
+const VERSION: &str = "Vicki Mod 0.10.10 (Kerosene-style live MetaPed person pass: the game's own outfits pass through, Vicki's person categories are fixed on the live ped; single pieces the player chooses such as hairstyles/hair colours are kept; pieces are added before the old ones are taken off, so hair is never left off)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;

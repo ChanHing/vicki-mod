@@ -183,19 +183,11 @@ static RESTORE: AtomicBool = AtomicBool::new(false);
 /// game has them, so that no scene shows the same character twice (off unless the file or the
 /// menu says on).
 static PLACES: AtomicBool = AtomicBool::new(false);
-/// TEST (alpha 5.1 test 1, 2026-12-12), "story garments": with Lucia's wardrobe ON, an outfit the
-/// story puts together on Lucia's own body (the prison jumpsuit, as far as the notes go) is worn
-/// by Vicki on her own face, hair and body: Vicki's base skin plus that outfit's garments. Off
-/// unless the file says on; off is exactly the behaviour before. No menu row.
-/// 0.10.0: also merges Kerosene's wardrobe outfits (a composed outfit with Lucia's body and at
-/// least `wears::MIN_MERGE_GARMENTS` garments), so Kerosene's clothing changes apply to Vicki.
-/// See `wears::Lead::story_made`.
+/// "story garments" (0.10.10: the person pass): with Vicki worn, the game's own outfits (the
+/// story's costumes, the wardrobe's, shops') are let through as they are, and the live ped's
+/// MetaPed categories are then fixed to Vicki's own face, hair and body. Off: the person pass
+/// does not run and the outfits stay as the game dressed the lead. No menu row.
 static STORY_GARMENTS: AtomicBool = AtomicBool::new(true);
-/// TEST, with story garments: the game's own outfit's files are asked for in the next frame, and
-/// the made look is given only at a request after that. Off unless the file says on: no shipped
-/// code has ever asked for the files of an outfit the game composed (kind 3), and the one time it
-/// was done (the Darner rule of 2026-12-03) the game broke inside that request.
-static STORY_GARMENTS_FILES: AtomicBool = AtomicBool::new(false);
 /// 0.10.4: the state hooks (finish-a-state, merge-states, dress-from-state) stay placed either
 /// way, but with this off (the default) they do nothing: no composer lock, no traversal, no log
 /// line. On (research = on) they log what the game puts together and from which state — for
@@ -368,15 +360,9 @@ pub fn swap_places() -> bool {
     PLACES.load(Relaxed)
 }
 
-/// Whether story outfits on Lucia's own body are merged onto Vicki (see [`STORY_GARMENTS`]).
+/// Whether the person pass runs on the game's own outfits (see [`STORY_GARMENTS`]).
 pub fn story_garments() -> bool {
     STORY_GARMENTS.load(Relaxed)
-}
-
-/// Whether the game's story outfit's files are asked for before the made look is given (see
-/// [`STORY_GARMENTS_FILES`]).
-pub fn story_garments_files() -> bool {
-    STORY_GARMENTS_FILES.load(Relaxed)
 }
 
 /// 0.10.4: whether the state hooks do anything (see [`RESEARCH`]).
@@ -415,8 +401,7 @@ const HEAD: &str = "\
 ; lucia_moves, jason_moves: with body theirs, whose fighting moves the lead gets: own (the lead's), other (the other lead's) or theirs (the character's own); shows after a load.
 ; lucia_recent, jason_recent: the characters last picked, kept by the mod for the picker.
 ; lucia_was_swapped, jason_was_swapped: kept by the mod (yes once that lead has played as someone else: only then is their own look given back).
-; story_garments: on (default), with the wardrobe on, Vicki wears the prison outfit in the opening on her own face, hair and body; off, her own look there as before.
-; story_garments_files: leave off (a test switch).
+; story_garments: on (default): the game's own outfits (story costumes, wardrobe, shops) are worn as they are, and Vicki's own face, hair and body are kept on the live ped; off, they stay as the game dressed the lead.
 ; research: off (default), the state hooks (finish-a-state, merge-states, dress-from-state)
 ;   stay placed but do nothing; on, they log what the game puts together and from which state.
 ; model_wait_ms: 3000 (default), how long (0-10000 ms) a lead, character or player model that is
@@ -430,7 +415,7 @@ pub fn file() -> Option<PathBuf> {
 fn text_now() -> String {
     let head: String = HEAD.lines().map(|l| format!("{l}\r\n")).collect();
     format!(
-        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nstory_garments_files = {}\r\nresearch = {}\r\nmodel_wait_ms = {}\r\nini_version = {}\r\n",
+        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nresearch = {}\r\nmodel_wait_ms = {}\r\nini_version = {}\r\n",
         if restore() { "off" } else { "on" },
         menu_key_name(),
         character(0).id,
@@ -450,7 +435,6 @@ fn text_now() -> String {
         recent_text(0),
         recent_text(1),
         if story_garments() { "on" } else { "off" },
-        if story_garments_files() { "on" } else { "off" },
         if research() { "on" } else { "off" },
         model_wait_ms(),
         INI_VERSION,
@@ -459,7 +443,7 @@ fn text_now() -> String {
 
 pub(crate) fn summary() -> String {
     format!(
-        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, story garments' files {}, research {}, model wait {} ms, menu key {}",
+        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, research {}, model wait {} ms, menu key {}",
         if restore() { "OFF" } else { "ON" },
         character(0).name,
         look(0),
@@ -469,7 +453,6 @@ pub(crate) fn summary() -> String {
         wardrobe(1),
         if swap_places() { "ON" } else { "OFF" },
         if story_garments() { "ON" } else { "OFF" },
-        if story_garments_files() { "ON" } else { "OFF" },
         if research() { "ON" } else { "OFF" },
         model_wait_ms(),
         menu_key_name()
@@ -520,7 +503,6 @@ pub fn reload() -> Option<String> {
             ),
             "swap_places" => PLACES.store(matches!(v.as_str(), "on" | "1"), Relaxed),
             "story_garments" => STORY_GARMENTS.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
-            "story_garments_files" => STORY_GARMENTS_FILES.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
             "research" => RESEARCH.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
             "model_wait_ms" => {
                 if let Ok(ms) = v.parse::<u64>() {

@@ -4,9 +4,9 @@ Optimization build of [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory
 based on upstream **Alpha 5.1**, following the engineering practices of
 [larpcity/larp](https://github.com/larpcity/larp).
 
-## Latest version: 0.10.11
+## Latest version: 0.10.24
 
-Release file: `VickyMod-0.10.11-windows.zip` — `for-Darner/vicki-mod.dll`,
+Release file: `VickyMod-0.10.24-windows.zip` — `for-Darner/vicki-mod.dll`,
 `for-CNF/winmm.dll`, `Install for VODKA.cmd`, `README.txt`, `README-zh.txt`.
 
 0.10.11 is a compatibility release: verified against **VODKA 0.8.1** and
@@ -23,7 +23,51 @@ wardrobe, shops, Kerosene) are let through as they are, and the live ped's
 person categories (body, head, face, hair, brows, lashes, hair colour, …) are
 fixed on the ped itself — one piece per category, added before the old one is
 taken off, so hair is never left off. Single pieces the player chooses
-(hairstyles, hair colours, makeup) are kept. Full release history:
+(hairstyles, hair colours, makeup) are kept — the hairstyle and hair colour on
+Vicki's own face are adopted as hers (a change made in the barber or Kerosene),
+so neither the shipped double bun nor the shipped colour is forced back inside
+a task look; a chosen hairstyle is put on by the pass itself if the game's own
+equip fails, with its strands and caps.
+
+0.10.16 adds two maintenance features, both driven by `vicki-mod.ini` (read
+again every second — no restart or rebuild): `pass_settle_ms` / `pass_retry_ms`
+(and `pass_hand_ms` from 0.10.20) set the person-pass timings, and `selftest`
+(`selftest_ms`) enables a **read-only** check that logs a lost face anchor, an
+empty hair/colour window, two hairs or leftover hair layers. The self-test
+never changes the ped, so it cannot conflict with Kerosene. Automatic rollback
+/ a menu undo key were deliberately left out because both would write to the
+ped and fight Kerosene's whole-look rebuilds.
+
+0.10.19–0.10.20 left every head-worn category to the game / Kerosene / the
+player and sped up the face restore: the pass requests all missing person
+assets in one batch (instead of one every 500 ms) and does not hand a piece to
+`DirectEquipItem` again for `pass_hand_ms` (default 1500 ms) while the game is
+still applying it, so the outfit queue is not flooded.
+
+0.10.21 replaced the old "expected hair" machinery with a structural hair
+guard; its log then showed that Kerosene's bandana/headwear script removes the
+main hair on the live look and that any head ownership still fights it.
+0.10.24 removes the leftover old instrumentation: the dress-wrapper pre-hook,
+the add-a-piece / finish-state / merge-states / dress-from-state research hooks,
+the `watch` caller log, the withdrawn insist counter and the `research` ini key
+(`ini_version` 9). Only four hooks remain (dress entry, build entry, session
+start, every-frame); no dress call is intercepted or pre-logged. The only ped
+writes are the person pass's 28 face/body pieces — the head stays with the
+game / Kerosene.
+
+0.10.23 removed the last dress-hook interception: the repeated-request
+de-dupe (identical non-kind-3 request within 1 s answered "done" without the
+call) and its `WEARS_LAST` / `WEARS_SKIPPED` / `WEARS_RUN` state are gone, so
+Kerosene's and the game's calls always reach the game untouched.
+
+0.10.22 removed **all** head handling from the mod: hair, hair colour, hair
+strands/caps, althair/beard and headwear (hats, bandanas, ...) are completely
+left to the game / Kerosene / the player — no hair guard, no fill, no layer
+stripping, no last-hair state, no headwear lists. The person pass keeps only
+Vicki's face and body (28 pieces); a kind-1 choice outside those categories is
+dropped untouched, and the read-only self-test only reports lost face anchors.
+`hair_own` / `pass_grace_ms` stay gone (`ini_version` 8). 10 host tests.
+Full release history:
 [docs/changelog.md](docs/changelog.md).
 
 ## Features
@@ -34,15 +78,15 @@ taken off, so hair is never left off. Single pieces the player chooses
 | **Menu key fix** | The UI thread sets a 300 ms suppression window when it detects F5, so the game cannot read F5 in that period — fixes the first-person switch on F5 when using F5 as the menu key. |
 | **Configurable menu key** | F5–F12, a letter, a digit, Numpad0–9, Insert/Delete/Home/End/Page Up/Down/Tab, or a virtual-key code (`menu_key` in the ini or the **Menu key** row). Default stays F5. |
 | **A3 log** | One kept-open file handle with batched writes, a header with host/pid/CPUs/RAM facts, roll-over at 2 MiB, and `[tag]` partitions for mod/menu/settings/hook/wear/dress/story/redirect/wait/debug lines. |
-| **Person pass** | The game's own outfits pass through untouched; the every-frame hook reads the live ped's MetaPed components and fixes Vicki's person categories on the ped (body, head, face, hair, brows, lashes, hair colour, …) — one piece per category, additions before removals, so a hairstyle is never left off. Single pieces the player chooses are adopted into Vicki's person pieces. On by default (`story_garments = on`). |
-| **Three-state wardrobe, `Auto` by default** | The F5 wardrobe has `Off` / `Auto` / `On`. `Auto` (default) lets the game's wardrobe, barber, shops and Kerosene's Wardrobe dress Vicki; the person pass keeps Vicki's own face, body and hair on the ped. `On` is raw pass-through (person pass still runs); `Off` puts the look picked in F5 in place. |
+| **Person pass** | The game's own outfits pass through untouched; the every-frame hook reads the live ped's MetaPed components and fixes Vicki's face and body person categories on the ped — one piece per category, additions before removals. The whole hairstyle (hair, colour, strands, caps, althair, beard) is left to the game / Kerosene / the player and is never touched by the pass. On by default (`story_garments = on`). |
+| **Three-state wardrobe, `Auto` by default** | The F5 wardrobe has `Off` / `Auto` / `On`. `Auto` (default) lets the game's wardrobe, barber, shops and Kerosene's Wardrobe dress Vicki; the person pass keeps Vicki's own face and body on the ped and leaves the whole hairstyle to the game. `On` is raw pass-through (person pass still runs); `Off` puts the look picked in F5 in place. |
 | **Live MetaPed person pass** | Following Kerosene's `metaped.cpp`: the ped's ECS handle → its MetaPed object (component count, per-category item and piece key), and the game's own `BuildItemKey` / `IsMetaPedAssetResident` / `RequestMetaPedAsset` / `DirectEquipItem` / `RemoveMetaPedItem` to put Vicki's person pieces on and wrong ones off — no offline look composition any more. |
 | **Bounded model wait + timeout** | A model or ped not streamed in yet is waited for on the every-frame hook: `model_wait_ms` (default 3000, 0–10000, 0 disables). Polled every 250 ms only while a wait is pending; on timeout the lead falls back to their own default look and a later request still retries. |
 | **Revocable redirect rules** | Each lead's look redirect has a generation number. Changing look/character, turning the mod off or starting a session bumps it, cancels pending waits, clears the story-made look and restores the lead's own default look. |
 | **All-or-nothing hook install** | Hooks are written together while other threads are suspended. If one patch fails part-way, the hooks already written are restored newest-first and read back (`same` vs stock) before threads resume; the log says nothing changed, N hooks were rolled back and verified, or `ROLLBACK FAILED: ... restart the game`. |
-| **Settings hot reload** | `vicki-mod.ini` is re-read every 500 ms: `research`, `wardrobe`, `story_garments`, `mod` apply live; `lucia` / `lucia_body` apply at the next ped. Half-written or BOM-prefixed ini files are handled safely. |
+| **Settings hot reload** | `vicki-mod.ini` is re-read every 500 ms: `wardrobe`, `story_garments`, `mod` apply live; `lucia` / `lucia_body` apply at the next ped. Half-written or BOM-prefixed ini files are handled safely. |
 | **Debug snapshot (F6)** | Writes a read-only `[debug]` state snapshot (settings, models, status, pending wait, rule generation, story look, player match, piece cache). `vicki-mod.keys` remote control accepts `state` / `snapshot` / `dump`. |
-| **Unit-tested person rules** | The pure person-pass rules (Vicki's 30 person pieces, face anchors, per-category diff with additions before removals, other hair layers taken off only) live in `source/logic` (`vicki-logic`, no Windows dependency) and run as 11 host tests with `cd source && cargo test -p vicki-logic`. |
+| **Unit-tested person rules** | The pure person-pass rules (Vicki's 30 person pieces, face anchors, per-category diff with additions before removals, the seed stage never forcing the shipped hair into an empty hair window, and — in root-fix mode — `person_diff_no_hair` filtering every head-worn category (hair, colour, strands/caps, althair/beard, hair accessories, hats, helmets, bandanas, headphones, masks, shades, goggles, piercings) out of add/remove/extras while Vicki's face and body stay enforced) live in `source/logic` (`vicki-logic`, no Windows dependency) and run as 20 host tests with `cd source && cargo test -p vicki-logic`. |
 
 Removed / not ported: skin routes and the per-frame MetaPed diagnostic (tattoos
 live in the game's native layers), the body-shape / thigh / muscle / height
@@ -72,7 +116,7 @@ needed. It runs alongside Kerosene.
 
 ## Documentation
 
-- [docs/changelog.md](docs/changelog.md) — release history (0.9.x – 0.10.11) and removed features
+- [docs/changelog.md](docs/changelog.md) — release history (0.9.x – 0.10.24) and removed features
 - [docs/story-dresses-and-wardrobe.md](docs/story-dresses-and-wardrobe.md) — the three-state wardrobe, why `Auto` is the default, the chapter-1 yacht bug, how `story_merge` prevents a repeat, and what to check in the log
 - [docs/body-shape-research.md](docs/body-shape-research.md) — Kerosene body-control mechanism, why shape is safe for cutscenes, the port plan, risks and credits
 - [docs/skin-routes.md](docs/skin-routes.md) — historical: the two tattoo-removal routes that are gone now

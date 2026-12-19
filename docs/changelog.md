@@ -3,6 +3,275 @@
 Historical notes for the build. The current version is described in the
 [README](../README.md).
 
+## 0.10.24
+
+Sweep of old instrumentation and leftover interception:
+
+- Removed the dress-wrapper pre-hook (`dress_called`, hooked at the game's
+  `WRAPPER_DRESS_SITE`): every dress call now reaches the game with no call-site
+  redirection at all. The hook count drops from 9 to 4 (dress entry, build
+  entry, session start, every-frame).
+- Removed all research/test hooks that were still placed: `piece_added`
+  (unconditional add-a-piece log, research test 6/10), `state_finished`
+  (test 12), `states_merged` (test 13), `state_put_on` (test 12), and the
+  `research` ini key (`ini_version` 9). The old `watch` caller-log (`watch(...)`
+  in the dress path) and its `WATCHED`/`APPLIERS` state are gone, as are the
+  withdrawn test-2 insist counter (`INSIST`/`insisted`/`against_worn`, `Asked::Weigh`)
+  and the `WEARS_LAST`/`EQUIP_ASKED` leftovers.
+- The mod now writes to the ped only in the person pass, 28 face/body pieces;
+  head categories and all dress calls are untouched.
+
+10 host tests, `cargo check` clean.
+
+## 0.10.23
+
+Removed the last place the mod could intercept the game's dress calls: the
+repeated-request de-dupe in `dress_called` (same ped, same non-kind-3 look
+within 1 s answered "done" without calling the game) is deleted together with
+`WEARS_LAST`, `WEARS_SKIPPED` and `WEARS_RUN` and the session reset of that
+state. Kerosene's and the game's single-piece / composed look calls now always
+reach the game untouched. Everything else is 0.10.22: the whole head is left to
+Kerosene/game, the pass only keeps Vicki's face and body (28 pieces).
+
+## 0.10.22
+
+Full head surrender to Kerosene. The 0.10.21 log (`vicki-mod.log` + `ViceHook.log`)
+showed the real mechanism: adding a bandana (`b8f8d0ae:cb81cbef`) via Kerosene's
+script piece native removes the main hair `864b03ae` from the live look, and the
+person pass's hair guard (last hair/colour memory, empty-window fill, layer
+stripping) still chased it — the guard's add at 20:23:32 was wiped by the next
+build, the colour fallback was overwritten by the shipped `2ad6cf0d`, and the
+script piece add did not queue a pass at all. Per the user's call, everything
+on the head that conflicts with Kerosene is removed from the mod:
+
+- Deleted the whole head code from `vicki-logic`: `OTHER_HAIR_CATS`,
+  `HAIR_LAYER_CATS`, `HEADWEAR_CATS` (incl. bandanas `b8f8d0ae`), `hair_of`,
+  `is_head_cat`, `person_diff_guard` (fallback hair/colour fill and layer
+  stripping), and the `extras` field of `PersonDiff`.
+- `person_diff` only compares Vicki's face and body; the two head entries in
+  `VICKI_PERSON` (hair `864b03ae`, colour `83bc550a`) are skipped and never
+  added, removed or replaced. No hair/colour state is kept anywhere.
+- `wears.rs`: removed `last_head`, the per-tick hair/colour memory, the
+  guard self-trigger, the kind-1 head choice recording, hair/colour/layer
+  checks in the self-test (now only reports lost face anchors) and all
+  extras handling/logging. Snapshot capture/enforcement is the 28 face/body
+  pieces only; a kind-1 choice whose category is not in the snapshot (hair,
+  colour, layers, headwear) is dropped untouched.
+- `settings.rs`: person-pass/selftest ini docs updated; no new keys.
+
+10 logic tests (`cargo test -p vicki-logic`), `cargo check` clean.
+
+## 0.10.21
+
+Subtraction pass after the 0.10.20 log + Kerosene log: the person pass owned an
+"expected hair/colour" while Kerosene's kind-1 single-piece path wrote hair and
+hair colour straight onto the live look (`took off [hair] ... went into [hair]`,
+`went into [haircolor]`), so the two fought and the 0.10.18/0.10.19 "leave the
+head alone" retreat left an empty hair window unfilled (opening / after taking
+off glasses -> bald), left foreign hair strands/caps under the hair (half
+hair) and never restored a lost colour.
+
+0.10.21 removes the conflicting machinery and replaces it with a structural
+guard (`person_diff_guard`):
+
+- Vicki's face and body (the 28 non-head person pieces) are enforced as before.
+- A main hair or hair colour already on the ped is never replaced or taken off;
+  the player's / Kerosene's choice always wins.
+- An EMPTY hair or colour window is filled with the last worn hair/colour
+  (remembered with the pass while Vicki's face is in place), else Vicki's
+  shipped one — so the opening look and a look rebuild never leave her bald
+  and the colour comes back.
+- Foreign hair layers (strands/caps and alt/proxy hair/beard) are stripped
+  (`extras`), which fixes the "hair only shows half" state.
+- Headwear (hats, shades, masks, headphones, piercings, ...) is left alone.
+- Removed: hair adoption into the snapshot, snapshot hair/colour, hair-layer
+  snapshot capture, `seed_stage_expected`, `person_diff_no_hair`, the 0.10.13
+  dual-gender force-equip of kind-1 choices, `hair_own` and `pass_grace_ms`
+  (ini version 8). The 0.10.20 fast face restore (batch asset requests,
+  `pass_hand_ms` hand dedupe) is kept.
+- Self-test now reports: missing face anchors, empty hair/colour window, two
+  hairs, leftover hair layers (read-only, never touches the ped).
+
+17 logic tests (`cargo test -p vicki-logic`), `cargo check` clean.
+
+## 0.10.20
+
+Faster face restore after the mod is switched off and on (or after the ped's
+MetaPed look is rebuilt). The read-only self-test in the 0.10.19 log showed
+Vicki's face anchors missing for ~55 s while the ped still carried Lucia's
+brows/lashes. Two causes in the person pass:
+
+- **Asset requests were serialised.** The 500 ms request rate limit shared one
+  timestamp across the whole add list, so only the first non-resident piece
+  was requested per 500 ms; 28 pieces took about a minute to stream in. Now
+  every missing piece is requested in the same pass (the 500 ms limit applies
+  to the batch, not to one piece).
+- **The outfit queue was flooded.** `DirectEquipItem` applies asynchronously
+  (about 25 ms a piece), but the pass re-handed every still-missing piece on
+  each 300 ms retry before the previous hand had landed, growing the queue
+  faster than the game drained it. Each handed piece is now left alone until
+  it shows on the live ped or `pass_hand_ms` (new ini knob, default 1500 ms)
+  has passed.
+
+No change to the 0.10.18/0.10.19 root fix: the person pass still never touches
+any head-worn category; hair 49ac91c5 applied by a story look during the test
+was left alone and the player's own hairstyle (e5b081a3) landed without the
+pass reverting it. `ini_version` is 7 (rewrites the ini once to add
+`pass_hand_ms`). 20 host tests.
+
+## 0.10.19
+
+Root-fix scope widened from hair to **every head-worn category**. `is_head_cat`
+now covers the whole hair family (hair, hair colour, alt/proxy hair, beard,
+hair strands/caps and their alt/proxy versions) plus headwear: hair accessories,
+hats, helmets, bandanas, headphones, masks, shades, goggles and piercings (with
+their alt/proxy versions, 27 categories). `person_diff_no_hair` filters all of
+them out of add/remove/extras, snapshot capture skips them, and a kind-1 choice
+of any of them is left to the game instead of being adopted or force-equipped.
+
+Vicki's face is deliberately **not** in that set: heads, eyes, eyecaps, lashes,
+brows, brow colour, teeth, skin layers and lipstick stay under the person pass,
+so her face is still restored on any ped and never replaced by another
+character's. A test asserts none of her face pieces or anchors is classified as
+head-owned. 20 host tests.
+
+## 0.10.18
+
+Root fix for the whole family of hair bugs (bald window, double bun, lost hair
+colour, hair that cannot be changed). 0.10.12–0.10.17 each patched one stage of
+the same causal chain — the person pass insisted the ped's hair equal an
+"expected" item (seed or snapshot) and added/removed it whenever the live hair
+differed. Because the game, Kerosene and the player all change the hairstyle at
+the same time, every intermediate state of a hair swap (empty hair category,
+two hairs, an asset still loading) was read as a wrong state and "corrected" —
+which produced the bald window, forced the shipped double bun back on, locked it
+into the snapshot, and stripped a newly chosen hair.
+
+- **The person pass no longer touches any hair category.** The new pure rule
+  `person_diff_no_hair` filters the main hair, hair colour and every hair layer
+  (strands, caps, alt/proxy hair, beard) out of all three diff lists. The pass
+  only enforces Vicki's face and body person pieces. There is no "expected hair"
+  any more, so the pass cannot race the game for ownership of the hairstyle —
+  no hair is added into an empty swap window and no chosen hair is taken off.
+- Snapshot capture, hair adoption, choice adoption and force-equip all skip hair
+  categories in root-fix mode; the read-only self-test reports hair state as
+  information (not a broken invariant) and still checks Vicki's face anchors.
+- `hair_own = on` (default) is the root fix; `hair_own = off` restores the full
+  0.10.17 behaviour from the ini without a rebuild, as a safety net.
+- 19 host tests (added `root_fix_never_touches_any_hair_category` and
+  `root_fix_never_fills_an_empty_hair_window`).
+
+## 0.10.17
+
+Fixed the "bald, then double bun" sequence seen when a composed look changes
+Vicki's hairstyle. The 18:56–18:57 log showed the exact chain: a composed look
+takes the old hair off before the chosen one lands, leaving the hair category
+empty while the ped is already Vicki's face; with no snapshot yet the pass fell
+back to the shipped seed and forced the double bun (`49ac91c5`) into that gap.
+Its asset was not resident, so the ped was bald for ~50 s (`hair 00000000`), and
+once it landed the snapshot captured it as "Vicki's hair" and locked it in — the
+self-test flagged `snapshot hair is the shipped double bun 49ac91c5`.
+
+- **Seed stage never forces the shipped hair into an empty hair window.** With
+  `hair_own` on (the default), the new pure rule `seed_stage_expected` adopts a
+  hair/colour that is present and drops the hair/colour from the expected set
+  when the category is empty, so the pass cannot add the double bun to a bald
+  ped. The game's composed look supplies the hairstyle and the snapshot then
+  captures whichever one the player chose. `hair_own = off` keeps the old fixed
+  behaviour. This only removes writes to the ped — it never fights Kerosene.
+- 17 host tests (added `seed_stage_never_forces_the_shipped_hair_into_an_empty_hair_window`).
+
+## 0.10.16
+
+Added two maintenance features so a display problem can be diagnosed and
+adjusted without rebuilding the DLL and without ever fighting the game /
+Kerosene for ownership of the ped.
+
+- **Hot-configurable person pass** in `vicki-mod.ini` (read again every second,
+  no restart, no rebuild): `hair_own` (on/off — whether the hairstyle and hair
+  colour on Vicki's own face are adopted from the live ped or forced to the
+  shipped double bun / colour), `pass_settle_ms` (250), `pass_grace_ms` (300),
+  `pass_retry_ms` (300). The timing values that had been hard-coded in
+  `wears.rs` are now knobs. `ini_version` bumped to 6 so old files get the new
+  keys written once.
+- **Read-only self-test** (`selftest = on`, `selftest_ms = 2000`): every two
+  seconds it compares the live ped and the snapshot and logs a self-explaining
+  line when an invariant breaks — snapshot hair locked to the shipped double
+  bun, two hairs on one ped, a lost Vicki face anchor, leftover hair
+  strands/caps, or a hair/colour that differs from the snapshot. It only reads
+  MetaPed state and writes a log line; it never equips, removes or changes the
+  ped, so it cannot conflict with Kerosene. A healthy "OK" line is written
+  rarely (every 20th run) to keep the log budget free.
+- Deliberately NOT added: automatic snapshot rollback and a menu undo key —
+  both would write to the ped and could fight Kerosene's whole-look rebuilds.
+  16 host tests pass; no logic-table changes.
+
+## 0.10.15
+
+The double bun still appeared inside tasks ("在任务里双丸子头出现了") in the
+2026-12-19 18:28 log. The 18:18:33 task look was on Vicki's own face (all three
+anchors present), but the snapshot could not be captured: the live hair colour
+`83bc550a:6fce18c7` did not match the shipped `2ad6cf0d`, so capture failed
+(`0/30 captured`). The pass fell back to the seed and force-added the shipped
+double bun `49ac91c5` over the hair the player/task look already had
+(`add [864b03ae:49ac91c5]`). At 18:23:54 the bun finally landed and was captured
+as "Vicki's hair", locking it in for every later task look.
+
+- The hair colour, like the hairstyle, is player-owned. Snapshot capture now
+  copies whichever hair and colour are live in those two categories instead of
+  requiring the shipped items, so a task look with a different colour can no
+  longer block capture and push the pass back to the seed.
+- Before a snapshot exists, the seed's shipped hair/colour is adopted from the
+  live ped too: the double bun is never forced onto a ped that already carries
+  a chosen hair.
+- A colour changed inside a composed look is adopted into the snapshot on
+  Vicki's own face, the same way a hair is, so it is not reverted later.
+- 16 host tests pass (new: `hair_and_colour_are_the_players_categories_not_the_shipped_items`).
+
+## 0.10.14
+
+The shipped double bun kept coming back ("老是显示双丸子头") in the
+2026-12-19 18:07 log. The player changes hair in the barber / Kerosene, but
+that change is applied inside a composed look (kind 3) — it never reaches the
+kind-1 `person_choices` path (which clears its queue on kind 3). The person pass
+therefore kept treating the snapshot's `49ac91c5` as the expected hair and
+re-added it every tick (`add [864b03ae:49ac91c5]`), undoing the player's choice.
+
+- The hairstyle is now player-owned: while the ped is in Vicki's own face state
+  (all three anchors), the single hair it carries is adopted as Vicki's hair
+  into the snapshot, with its strands/caps. A story/wardrobe outfit, whose face
+  is not Vicki's, never adopts a hair — the pass still restores Vicki's face.
+- The initial snapshot captures whichever hair is on Vicki's own ped instead
+  of requiring the shipped `49ac91c5`, so a choice made before capture is kept.
+- `hair_of` reports no hair while two are briefly on the ped mid-look, so a
+  half-applied change is never locked into the snapshot. The pending pass is
+  re-run at once from the updated snapshot so the old hair is not put back.
+- 15 host tests (adds `hair_change_on_vickis_face_is_adopted_not_reverted` and
+  `hair_of_is_none_while_two_hairs_are_on_the_ped`).
+
+## 0.10.13
+
+Hairstyle fixes from the 2026-12-19 17:26–17:29 log (VODKA 0.8.1, Kerosene
+0.13.x):
+
+- A hairstyle the game was asked to put on (barber or Kerosene's catalog, a
+  kind-1 request) now goes on even when the game's own equip never lands — the
+  same dual gender-key fallback the person pass already uses for Vicki's own
+  pieces. Before, the choice was dropped and the old hair restored, which read
+  as "cannot change hairstyle".
+- The pass no longer mistakes its own `DirectEquipItem` calls for player
+  choices (they come back through the dress hook as kind-1 requests from
+  outside the game). That also stops the 2.5 s wait being reset every time the
+  pass re-adds a person piece.
+- A composed look is applied piece by piece. The pass now waits for a quiet
+  moment in the live MetaPed list before restoring Vicki's pieces, instead of
+  adding her hair into the middle of the game's burst (half-applied hair).
+- Hair strands and caps are part of the hairstyle. The snapshot now carries
+  them when Vicki's ped has them, and a chosen catalog hairstyle's layers are
+  adopted with it; strands/caps of another look are still taken off.
+- 13 host tests in `source/logic` (one new: snapshot hair layers are kept and
+  restored).
+
 ## 0.10.11
 
 Compatibility release, no code change to the person pass itself:

@@ -87,9 +87,12 @@ pub const VICKI_PERSON: [PersonPiece; 30] = [
     p(0x9f7c_e58f, 0x4ddc_4266), // lipstick
 ];
 
-/// Hair-family categories other than [`HAIR_CAT`] (Kerosene's `kHair`: alt/proxy hair, beard):
-/// never Vicki's and taken off the ped whenever the person pass runs.
-pub const OTHER_HAIR_CATS: [u32; 5] = [0x7c36_89dc, 0xdcee_8c18, 0x44d2_709f, 0xb84d_b493, 0x85dc_8364];
+/// Vicki's main hair category and hair-colour category. 0.10.22: the whole head is left to the
+/// game, Kerosene and the player — the mod keeps no hair/colour state and never adds, removes
+/// or replaces anything on the head. These two constants exist only so the person diff skips
+/// them in the 30-piece table.
+pub const HAIR_CAT: u32 = 0x864b_03ae;
+pub const HAIR_COLOUR_CAT: u32 = 0x83bc_550a;
 
 /// Vicki's brows, brow colour and lashes: a ped carrying all three of Vicki's is in Vicki's own
 /// state (her base look, a look made from it, or after the person pass), not on another
@@ -106,21 +109,25 @@ pub fn is_vicki_face(live: &[Live]) -> bool {
     ANCHORS.iter().all(|anchor| live.contains(anchor))
 }
 
+/// Whether a category is one of the two head-worn entries in [`VICKI_PERSON`] (hair / colour)
+/// that the person pass leaves entirely to the game / Kerosene / the player.
+pub fn is_hair_cat(cat: u32) -> bool {
+    cat == HAIR_CAT || cat == HAIR_COLOUR_CAT
+}
+
 /// What the person pass does to a ped whose live look is `live` so that every one of Vicki's
-/// person categories holds the piece of `expected` (Vicki's snapshot, see [`VICKI_PERSON`]).
+/// face/body person categories holds the piece of `expected` (Vicki's snapshot, see
+/// [`VICKI_PERSON`]). The head is never touched: hair, hair colour and everything else worn on
+/// the head belong to the game, Kerosene and the player.
 ///
 /// Order matters on the live ped: pieces in `add` go on first, and a wrong piece in one of
 /// Vicki's categories only enters `remove` once the expected piece is already on the ped
-/// beside it (the game adds a piece next to what is there). So a category is never left empty,
-/// and a hairstyle being swapped is never taken off before the new one is on (never bald).
+/// beside it (the game adds a piece next to what is there).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonDiff {
     /// Wrong pieces to take off a Vicki category that already holds the expected piece too
     /// (keeps the expected piece). Never holds the expected piece itself.
     pub remove: Vec<Live>,
-    /// Extra hair-family layers in [`OTHER_HAIR_CATS`] (alt/proxy hair, beard): taken off
-    /// whenever the pass runs; they never replace the main hair.
-    pub extras: Vec<Live>,
     /// Vicki's pieces to put on (in `expected` order) for the categories that do not hold
     /// their expected piece yet (missing, or another piece is there).
     pub add: Vec<PersonPiece>,
@@ -128,21 +135,23 @@ pub struct PersonDiff {
 
 impl PersonDiff {
     pub fn is_empty(&self) -> bool {
-        self.remove.is_empty() && self.extras.is_empty() && self.add.is_empty()
+        self.remove.is_empty() && self.add.is_empty()
     }
 }
 
-/// Compares the live look with Vicki's expected person pieces, by MetaPed category: one piece
-/// per category. A category holding the expected item (alone or beside a wrong one) only has
-/// the wrong ones taken off; a category without it gets Vicki's piece added first, and the
-/// wrong piece already there is taken off in a later pass once Vicki's is on. A Vicki category
-/// with no expected piece is never forced. Other hair-family categories (alt/proxy hair, beard)
-/// are extra layers: taken off and not replaced by a second Vicki hair.
+/// Compares the live look with Vicki's expected face/body person pieces, by MetaPed category:
+/// one piece per category. A category holding the expected item (alone or beside a wrong one)
+/// only has the wrong ones taken off; a category without it gets Vicki's piece added first,
+/// and the wrong piece already there is taken off in a later pass once Vicki's is on. A Vicki
+/// category with no expected piece is never forced. Heading categories (hair, hair colour,
+/// headwear, hair layers) are skipped and never added, removed or replaced.
 pub fn person_diff(live: &[Live], expected: &[PersonPiece]) -> PersonDiff {
     let mut remove = Vec::new();
-    let mut extras = Vec::new();
     let mut add = Vec::new();
     for e in expected {
+        if is_hair_cat(e.cat) {
+            continue;
+        }
         let held: Vec<u32> = live.iter().filter(|&&(c, _)| c == e.cat).map(|&(_, i)| i).collect();
         if held.len() == 1 && held[0] == e.item {
             continue;
@@ -156,16 +165,11 @@ pub fn person_diff(live: &[Live], expected: &[PersonPiece]) -> PersonDiff {
             }
         } else {
             // Nothing of Vicki's in the category yet: put hers on first; what is there stays
-            // until hers is on (a hair or brow is never taken off first).
+            // until hers is on (a brow is never taken off first).
             add.push(*e);
         }
     }
-    for &(cat, item) in live {
-        if OTHER_HAIR_CATS.contains(&cat) && !extras.contains(&(cat, item)) && !remove.contains(&(cat, item)) {
-            extras.push((cat, item));
-        }
-    }
-    PersonDiff { remove, extras, add }
+    PersonDiff { remove, add }
 }
 
 /// The expected person pieces in the shipped order.
@@ -193,6 +197,10 @@ mod tests {
         expected.iter().map(|e| (e.cat, e.item)).collect()
     }
 
+    fn p(cat: u32, item: u32) -> PersonPiece {
+        PersonPiece { cat, item, pack: DEFAULT_PACK }
+    }
+
     #[test]
     fn person_table_is_sorted_by_category_and_unique() {
         let mut cats: Vec<u32> = VICKI_PERSON.iter().map(|p| p.cat).collect();
@@ -206,9 +214,6 @@ mod tests {
         assert_eq!(cats.len(), 30, "one piece per Vicki category");
         for anchor in ANCHORS {
             assert!(VICKI_PERSON.iter().any(|p| (p.cat, p.item) == anchor), "anchor {anchor:08x?} is a Vicki person piece");
-        }
-        for other in OTHER_HAIR_CATS {
-            assert!(!VICKI_PERSON.iter().any(|p| p.cat == other));
         }
     }
 
@@ -239,12 +244,30 @@ mod tests {
         assert!(diff.is_empty(), "{diff:?}");
     }
 
+    /// 0.10.22: the head is left to Kerosene / the game. A chosen hair, hair colour, hair
+    /// layers and headwear are never touched; an empty hair category is NOT filled either.
+    #[test]
+    fn head_categories_are_never_touched() {
+        let mut live = live_from(&VICKI_PERSON);
+        live.retain(|&(c, _)| !is_hair_cat(c));
+        // No hair and no colour at all: nothing is added for them.
+        let diff = person_diff(&live, &VICKI_PERSON);
+        assert!(diff.is_empty(), "no hair/colour is ever forced: {diff:?}");
+        // Chosen hair, colour, hair layers, headwear and a bandana: none is in add or remove.
+        live.push((HAIR_CAT, 0x9908_17b3));
+        live.push((HAIR_COLOUR_CAT, 0xafa8_b4c2));
+        for cat in [0x38b8_4c7d, 0xcdd4_aeb5, 0x7c36_89dc, 0xb8f8_d0ae, 0x9925_c067] {
+            live.push((cat, 0x1111_1111));
+        }
+        let diff = person_diff(&live, &VICKI_PERSON);
+        assert!(diff.is_empty(), "{diff:?}");
+        assert!(diff.add.iter().all(|p| !is_hair_cat(p.cat) && p.cat != 0xb8f8_d0ae));
+    }
+
     /// A story outfit on Lucia's face (the 2026-12-18 kind-3 looks): Vicki's body/face layers are
     /// there, Lucia's brows `2e50b2e8`, brow colour `776b20b8` and lashes `5305781b` are on top,
-    /// and her hair/hair colour may be another character's. Vicki's three face layers come back
-    /// (and her base hair, not found in the live look), and Lucia's three are taken off; nothing
-    /// else on the ped is touched. A story look carries no Vicki hair at all in the log: the
-    /// person pass adds it.
+    /// and the head (hair/hair colour) is another character's. Vicki's three face layers come
+    /// back and Lucia's three are taken off; the head is not touched at all.
     #[test]
     fn regression_story_outfit_on_lucias_face_restores_vickis_person_categories() {
         let mut live = live_from(&VICKI_PERSON);
@@ -255,17 +278,15 @@ mod tests {
         pos(&mut live, 0x7c50_ad43, 0x2e50_b2e8); // Lucia's brows
         pos(&mut live, 0xbc5d_1108, 0x776b_20b8); // Lucia's brow colour
         pos(&mut live, 0x83a6_64e7, 0x5305_781b); // Lucia's lashes
-        pos(&mut live, 0x864b_03ae, 0x0c51_7518); // a hair item that is not Vicki's base
-        live.retain(|&(c, _)| c != 0x83bc_550a); // no Vicki hair colour
+        pos(&mut live, 0x864b_03ae, 0x0c51_7518); // another look's hair
+        live.retain(|&(c, _)| c != 0x83bc_550a); // no hair colour
         assert!(!is_vicki_face(&live), "not Vicki's own state");
 
         let diff = person_diff(&live, &VICKI_PERSON);
-        // First pass: Vicki's five pieces go on; the look's wrong pieces stay beside them for
-        // now (never take a hair/brow off before Vicki's is on).
         assert!(diff.remove.is_empty(), "{diff:?}");
-        assert!(diff.extras.is_empty(), "{diff:?}");
         let got_add: Vec<u32> = diff.add.iter().map(|p| p.item).collect();
-        assert_eq!(got_add, vec![0x4d15_6356, 0x49ac_91c5, 0x1036_32d5, 0x2ad6_cf0d, 0xb233_fc57]);
+        assert_eq!(got_add, vec![0x4d15_6356, 0x1036_32d5, 0xb233_fc57]);
+        assert!(diff.add.iter().all(|p| !is_hair_cat(p.cat)), "{diff:?}");
 
         // Second pass: Vicki's pieces are on beside the wrong ones; only the wrong ones come off.
         for e in &diff.add {
@@ -278,27 +299,17 @@ mod tests {
             (0x7c50_ad43, 0x2e50_b2e8),
             (0xbc5d_1108, 0x776b_20b8),
             (0x83a6_64e7, 0x5305_781b),
-            (0x864b_03ae, 0x0c51_7518),
         ];
         want_remove.sort_unstable();
         assert_eq!(got_remove, want_remove);
         assert!(diff.add.is_empty());
-        assert!(diff.extras.is_empty());
-        assert!(!got_remove.contains(&(0x864b_03ae, 0x49ac_91c5)), "Vicki's hair is never in remove");
-        // After the wrong ones come off the look is Vicki's again and a pass is a no-op.
         for &(cat, item) in &diff.remove {
             live.retain(|&x| x != (cat, item));
         }
         assert!(is_vicki_face(&live));
         assert!(person_diff(&live, &VICKI_PERSON).is_empty());
-
-        // The ped is dressed in the same clothes and accessories as before: none of their
-        // categories is in remove, extras or add.
-        for cat in [0x1b2a_e76c /* piercings */, 0x7939_aa29 /* rings */, 0xb7f3_eca1 /* nails */, 0x1d4c_528a /* pants */] {
-            assert!(!diff.remove.iter().any(|&(c, _)| c == cat));
-            assert!(!diff.extras.iter().any(|&(c, _)| c == cat));
-            assert!(!diff.add.iter().any(|p| p.cat == cat));
-        }
+        // The hair/hair colour the look carried are still there, untouched.
+        assert!(live.contains(&(0x864b_03ae, 0x0c51_7518)));
     }
 
     /// After the pass the live look is Vicki's again (ancestor state) and a second pass is a
@@ -306,12 +317,10 @@ mod tests {
     #[test]
     fn pass_is_idempotent_and_restores_vicki_face() {
         let mut live = live_from(&VICKI_PERSON);
-        live[7] = (0x864b_03ae, 0x0c51_7518);
         live[27] = (0x7c50_ad43, 0x2e50_b2e8);
         let diff = person_diff(&live, &VICKI_PERSON);
         assert!(!diff.is_empty());
         assert!(!is_vicki_face(&live));
-        // Apply the diff the way the live pass does: additions first, then removals.
         for e in &diff.add {
             live.push((e.cat, e.item));
         }
@@ -323,38 +332,36 @@ mod tests {
         assert!(person_diff(&live, &VICKI_PERSON).is_empty());
     }
 
-    /// A look with no body at all (clothes only): every Vicki category is missing and gets her
-    /// piece; the outfit's own pieces are untouched.
+    /// A look with no body at all (clothes only): every Vicki face/body category is missing and
+    /// gets her piece (28; hair and hair colour are never added); the outfit's pieces are untouched.
     #[test]
     fn bodiless_look_gets_every_vicki_person_piece() {
         let live = vec![(0x1d4c_528a, 0x1111_1111), (0x9173_11a8, 0x2222_2222), (0x1b2a_e76c, 0x222a_479c)];
         let diff = person_diff(&live, &VICKI_PERSON);
         assert!(diff.remove.is_empty());
-        assert!(diff.extras.is_empty());
-        assert_eq!(diff.add.len(), 30);
+        assert_eq!(diff.add.len(), 28);
+        assert!(!diff.add.iter().any(|p| is_hair_cat(p.cat)));
         assert!(!diff.add.iter().any(|p| p.cat == 0x1d4c_528a || p.cat == 0xb7f3_eca1 || p.cat == 0x1b2a_e76c));
     }
 
-    /// The player's own barber choice (another hair item, e.g. `0c517518`, kept in the snapshot)
-    /// and the outfit's nails/piercings stay: only mismatches against the snapshot are fixed.
+    /// The outfit's nails/piercings and the player's head stay: only face/body mismatches
+    /// against the snapshot are fixed.
     #[test]
-    fn snapshot_keeps_the_players_hair_and_the_outfits_accessories() {
-        let mut snapshot = VICKI_PERSON.to_vec();
-        snapshot[7].item = 0x0c51_7518; // barber hair
+    fn snapshot_keeps_face_body_and_the_outfits_accessories() {
+        let snapshot: Vec<PersonPiece> = VICKI_PERSON.iter().copied().filter(|p| !is_hair_cat(p.cat)).collect();
         let mut live = live_from(&snapshot);
-        assert!(is_vicki_face(&live));
+        live.push((HAIR_CAT, 0x9908_17b3)); // chosen hair (live only)
+        live.push((HAIR_COLOUR_CAT, 0xafa8_b4c2)); // chosen colour
         live.push((0xb7f3_eca1, 0x4110_2f7b)); // nails from the outfit
         live.push((0x1b2a_e76c, 0x222a_479c)); // piercings
+        assert!(is_vicki_face(&live));
         assert!(person_diff(&live, &snapshot).is_empty());
 
-        // A story look replaces the face: snapshot hair (barber's) comes back, not base hair.
-        live[1] = (0x4492_5bfd, 0x9999_9999);
-        live[27] = (0x7c50_ad43, 0x2e50_b2e8);
+        // A story look replaces the face: snapshot brows come back, not Lucia's.
+        let at = live.iter().position(|&(c, _)| c == 0x7c50_ad43).unwrap();
+        live[at] = (0x7c50_ad43, 0x2e50_b2e8);
         let diff = person_diff(&live, &snapshot);
-        let hair_add = diff.add.iter().find(|p| p.cat == 0x864b_03ae);
-        assert_eq!(hair_add.map(|p| p.item), None, "barber hair already on the ped");
         assert!(diff.add.iter().any(|p| p.cat == 0x7c50_ad43 && p.item == 0xb233_fc57));
-        // The face pieces go on first; Lucia's brows come off only once Vicki's are on beside them.
         assert!(diff.remove.is_empty(), "{diff:?}");
         live.push((0x7c50_ad43, 0xb233_fc57));
         let diff = person_diff(&live, &snapshot);
@@ -362,61 +369,38 @@ mod tests {
         assert!(!diff.remove.contains(&(0x7c50_ad43, 0xb233_fc57)));
     }
 
-    /// Extra hair-family layers (alt/proxy hair, beard) from another character's look are taken
-    /// off and never replaced by a second Vicki hair: the same category as Vicki's own hair
-    /// (`864b03ae`) is not added twice when it already matches; a beard is only removed.
+    /// Every one of Vicki's 28 face/body person pieces is reachable by the person pass.
     #[test]
-    fn other_hair_family_layers_are_taken_off_only() {
-        let mut live = live_from(&VICKI_PERSON);
-        live.push((0x44d2_709f, 0x1234_5678)); // beard
-        live.push((0x7c36_89dc, 0x8765_4321)); // althair
-        let diff = person_diff(&live, &VICKI_PERSON);
-        assert!(diff.add.is_empty());
-        assert!(diff.remove.is_empty());
-        assert_eq!(diff.extras, vec![(0x44d2_709f, 0x1234_5678), (0x7c36_89dc, 0x8765_4321)]);
-    }
-
-    /// Two items of the same Vicki category (the old offline merge's duplicate-category bug):
-    /// both are taken off (the wrong one) and one Vicki piece added; one matching piece is kept.
-    #[test]
-    fn duplicate_components_in_one_category_are_collapsed_to_one() {
-        let mut live = live_from(&VICKI_PERSON);
-        live.push((0x864b_03ae, 0x0c51_7518)); // a second hair beside Vicki's
-        let diff = person_diff(&live, &VICKI_PERSON);
-        // Only the extra hair comes off; Vicki's stays (it is never in remove).
-        assert_eq!(diff.remove, vec![(0x864b_03ae, 0x0c51_7518)]);
-        assert!(diff.add.is_empty());
-        assert!(diff.extras.is_empty());
-
-        // With no Vicki hair on, a second hair does not keep hers from being put on; the old
-        // hair stays until hers is on.
-        let live = vec![(0x864b_03ae, 0x0c51_7518), (0x864b_03ae, 0x0c51_7519)];
+    fn every_person_piece_is_put_on_when_missing() {
+        let live = vec![(0x1d4c_528a, 0x1111_1111), (0x9173_11a8, 0x2222_2222)];
         let diff = person_diff(&live, &VICKI_PERSON);
         assert!(diff.remove.is_empty());
-        assert_eq!(diff.add.iter().filter(|p| p.cat == 0x864b_03ae).count(), 1);
-        assert_eq!(diff.add.iter().find(|p| p.cat == 0x864b_03ae).map(|p| p.item), Some(0x49ac_91c5));
-    }
+        assert_eq!(diff.add.len(), 28, "all 28 face/body person pieces are put on");
+        for p in VICKI_PERSON.iter().filter(|p| !is_hair_cat(p.cat)) {
+            assert!(diff.add.contains(p), "{:08x}:{:08x} is not put on", p.cat, p.item);
+            assert_eq!(pack_arg(p.pack), 0);
+        }
 
-    /// A hairstyle swapped by the player (the snapshot now holds their hair `0x0c51_7518`):
-    /// the ped, whose game outfit carries another hair `0x96aa_2f0d` only, gets the snapshot
-    /// hair added first and the outfit's hair taken off only afterwards: never bald.
-    #[test]
-    fn hair_swap_adds_vickis_hair_before_taking_the_other_off() {
-        let mut snapshot = VICKI_PERSON.to_vec();
-        snapshot[7].item = 0x0c51_7518;
-        let mut live = live_from(&VICKI_PERSON);
-        live[7] = (0x864b_03ae, 0x96aa_2f0d);
-        let diff = person_diff(&live, &snapshot);
-        assert!(diff.remove.is_empty(), "the other hair is not taken off yet: {diff:?}");
-        assert_eq!(diff.add.len(), 1);
-        assert_eq!(diff.add[0].item, 0x0c51_7518);
-        // Once the player's hair is on beside it, the outfit's hair comes off and hers stays.
-        live.push((0x864b_03ae, 0x0c51_7518));
-        let diff = person_diff(&live, &snapshot);
-        assert_eq!(diff.remove, vec![(0x864b_03ae, 0x96aa_2f0d)]);
-        assert!(diff.add.is_empty());
-        live.retain(|&(c, i)| (c, i) != (0x864b_03ae, 0x96aa_2f0d));
-        assert!(person_diff(&live, &snapshot).is_empty());
+        for e in VICKI_PERSON.iter().filter(|p| !is_hair_cat(p.cat)) {
+            let mut live: Vec<Live> = VICKI_PERSON.iter().map(|p| (p.cat, p.item)).collect();
+            live.retain(|&(c, i)| !(c == e.cat && i == e.item));
+            let diff = person_diff(&live, &VICKI_PERSON);
+            assert_eq!(diff.add.len(), 1, "{:08x}:{:08x} alone goes on", e.cat, e.item);
+            assert_eq!(diff.add[0], *e);
+            assert!(diff.remove.is_empty());
+        }
+
+        let mut live: Vec<Live> = VICKI_PERSON.iter().map(|p| (p.cat, p.item)).collect();
+        for &(cat, item) in &[(0x7c50_ad43, 0x2e50_b2e8), (0xbc5d_1108, 0x776b_20b8), (0x83a6_64e7, 0x5305_781b)] {
+            if let Some(at) = live.iter().position(|&(c, _)| c == cat) {
+                live[at] = (cat, item);
+            }
+        }
+        let diff = person_diff(&live, &VICKI_PERSON);
+        assert_eq!(diff.add.len(), 3);
+        for p in &diff.add {
+            assert!(!diff.remove.iter().any(|&(c, i)| c == p.cat && i == p.item), "Vicki's own piece is never in remove");
+        }
     }
 
     #[test]

@@ -119,7 +119,15 @@ pub fn gender_of(ped: u64) -> Option<u32> {
 /// Builds the item key for `item` on this ped's body, from `pack` (0: the default pack). The
 /// key is 12 bytes: item at 0, pack at 4, byte 8 `(gender << 4) | 1`, byte 10 all LODs (0x0F).
 pub fn build_key(ped: u64, item: u32, pack: u32) -> Option<[u8; 12]> {
-    let gender = gender_of(ped)?;
+    build_key_g(item, pack, gender_of(ped)?)
+}
+
+/// Builds an item key with an explicit gender (0 or 1). Used when the ped's own
+/// gender read is not trustworthy: a whole-look rebuild (Kerosene 0.13.x's
+/// `_REQUEST_OUTFIT_COLLECTION`) can leave the ped's model record reading
+/// gender 0, and the game then refuses gender-0 keys on a female body — the
+/// gender-1 key is tried as well.
+pub fn build_key_g(item: u32, pack: u32, gender: u32) -> Option<[u8; 12]> {
     let pack = if pack == 0x44e2_1c90 { 0 } else { pack };
     let mut out = Key16([0; 16]);
     // SAFETY: the game's key builder, on the game's own thread, with 16 bytes of ours.

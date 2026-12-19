@@ -73,8 +73,6 @@ const APPLY_OUTFIT: usize = 0x0277_8520;
 const APPLY_OUTFIT_PROLOGUE: [u8; 19] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x08, 0x01, 0x00, 0x00];
 const BUILD_PED: usize = 0x00dc_3fb0;
 const BUILD_PED_PROLOGUE: [u8; 14] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x60];
-/// The call of the dress routine in the game's wrapper `+0x19e4e60`.
-const WRAPPER_DRESS_SITE: usize = 0x019e_4ec8;
 /// The game's every-frame removal of peds: `call +0xc4ce10` at `+0x21f1fe4`.
 const EVERY_FRAME_SITE: usize = 0x021f_1fe4;
 const EVERY_FRAME_TARGET: usize = 0x00c4_ce10;
@@ -106,25 +104,6 @@ const JASON_KEY: u64 = 0xfbf1_dae4_1545_b75d;
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static WEARS_SAID: AtomicU64 = AtomicU64::new(0);
-static WEARS_LAST: Mutex<Option<((u64, [u8; 12], u8, u32), std::time::Instant)>> = Mutex::new(None);
-static WEARS_SKIPPED: AtomicU64 = AtomicU64::new(0);
-/// Every single piece the game puts on the lead's ped, logged once per item (0.10.10: so a
-/// piece that never shows up in the person pass's "live pieces changed" line is one the game
-/// refused or that never landed).
-static EQUIP_ASKED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-const WEARS_RUN: std::time::Duration = std::time::Duration::from_millis(1000);
-/// The game insisting on an outfit of its own (`Lead::insists`): for each lead, the outfits
-/// (by filed hash) replaced lately, each with when it was last asked for and how many times in
-/// a row.
-static INSIST: Mutex<[Vec<(u32, std::time::Instant, u32)>; 2]> = Mutex::new([Vec::new(), Vec::new()]);
-/// Asked for again within this long, a replaced outfit counts as asked for in a row.
-const INSIST_GAP: std::time::Duration = std::time::Duration::from_millis(5000);
-/// This many times in a row and the game is taken to insist. Our own games asked for the same
-/// outfit three times in a row at most (logs of 2026-12-06 and 07); the reported one never stopped.
-const INSIST_TIMES: u32 = 6;
-/// Whether an insisted request is answered "done" without the call (test 2). Off: see
-/// `dress_called`.
-const INSIST_DONE: bool = false;
 /// A look's pieces: {component, wardrobe} pairs.
 type Pieces = Vec<(u32, u32)>;
 /// The pieces of the looks read this session, by look id and filed hash. Emptied when a
@@ -157,6 +136,14 @@ pub(crate) struct KeptPiece {
     pub key: [u8; 12],
 }
 
+/// A single piece the game (barber, Kerosene's catalog, a wardrobe piece) put on. A non-head
+/// piece is kept into Vicki's snapshot by the next pass; head-worn pieces (hair, colour, layers,
+/// headwear) are the player's / game's and never adopted.
+#[derive(Clone, Copy, Debug)]
+struct Choice {
+    item: u32,
+}
+
 /// One ped's pending person pass (0.10.10): the game dressed it in an outfit of its own
 /// (story costume, wardrobe, shop), and the every-frame hook compares the ped's live MetaPed
 /// categories with Vicki's person pieces and swaps only the mismatched ones.
@@ -179,17 +166,6 @@ struct Reconcile {
 
 /// Person-pass log lines a session at most.
 static PERSON_SAID: AtomicU64 = AtomicU64::new(0);
-
-/// What a call of `worn_under` is for: a ped dressed, a ped built (both may have the story
-/// garments merged; 0.10.3: the story's costumes also arrive at a build, e.g. look 0x2f6863dd
-/// of Lucia's, kind 4, built before the ped is dressed), or only weighed for `insisted` (the
-/// story garments not looked at: exactly as before).
-#[derive(Clone, Copy, PartialEq)]
-enum Asked {
-    Dress,
-    Build,
-    Weigh,
-}
 
 /// How it stands with the character a lead is to wear, for the menu.
 pub const NOT_YET: usize = 0;
@@ -282,12 +258,21 @@ pub struct Lead {
     /// 0.10.10: single pieces the player chose (a look of kind 1 the game/Kerosene/barber
     /// put on: its item hash), kept into `person` by the next person pass instead of being
     /// reverted to Vicki's old piece.
-    person_choices: Mutex<Vec<u32>>,
+    person_choices: Mutex<Vec<Choice>>,
     /// Until when a single-piece choice (kind 1) may still be landing on the ped: the person
     /// pass waits before reverting a category the player may have just chosen.
     choices_deadline: Mutex<Option<std::time::Instant>>,
     /// The live MetaPed list the last "live pieces changed" log compared against.
     last_live: Mutex<Option<Vec<Live>>>,
+    /// When the live MetaPed list last changed: a composed look is applied piece by piece, and
+    /// the person pass waits for a quiet moment before it puts Vicki's pieces back.
+    last_change: Mutex<Option<std::time::Instant>>,
+    /// 0.10.15: when the read-only person-pass self-test last ran (throttled by `selftest_ms`).
+    last_selftest: Mutex<Option<std::time::Instant>>,
+    /// 0.10.20: person pieces handed to `DirectEquipItem` that have not landed on the live ped
+    /// yet (cat, item, when). The game applies them asynchronously, so a piece is not handed
+    /// again until it shows up or `pass_hand_ms` has passed.
+    handed: Mutex<Vec<(u32, u32, std::time::Instant)>>,
     /// The pending person pass (see [`Reconcile`]): at most one per lead.
     reconcile: Mutex<Option<Reconcile>>,
     /// 0.10.6: the redirect rule generation. Bumped whenever the target changes, a session
@@ -332,6 +317,9 @@ impl Lead {
             person_choices: Mutex::new(Vec::new()),
             choices_deadline: Mutex::new(None),
             last_live: Mutex::new(None),
+            last_change: Mutex::new(None),
+            last_selftest: Mutex::new(None),
+            handed: Mutex::new(Vec::new()),
             reconcile: Mutex::new(None),
             rule: AtomicU64::new(1),
             has_wait: AtomicBool::new(false),
@@ -1039,83 +1027,14 @@ impl Lead {
 
     /// The look to put on in place of `appearance`, if any. `ped` is the ped being dressed.
     fn worn(&self, appearance: u64, ped: u64) -> Option<u64> {
-        self.worn_under(appearance, settings::wardrobe(self.index), Asked::Dress, ped)
+        self.worn_under(appearance, settings::wardrobe(self.index), ped)
     }
 
     /// `worn` for a ped being built: the story garments are merged there too (0.10.3: the
     /// story's costume arrives at a build before the ped is dressed; without the merge the ped
     /// was built in the look picked in F5 and the cutscene showed the old clothes).
     fn worn_built(&self, appearance: u64) -> Option<u64> {
-        self.worn_under(appearance, settings::wardrobe(self.index), Asked::Build, 0)
-    }
-
-    /// How many times in a row the game has now asked for the outfit at `appearance`, which is
-    /// about to be replaced because the wardrobe is OFF; 0 for a request that does not count.
-    /// From `INSIST_TIMES` on the game is taken to insist (`dress_called` then answers "done").
-    ///
-    /// Reported 2026-12-07 (alpha 1.4 on another build of the runtime, Lucia as Vicki, wardrobe
-    /// OFF, some way into the story): the game asked to dress the lead in an outfit it had put
-    /// together itself about twice a second without end, 2,802 times in half an hour, one outfit
-    /// every 460 ms or two in turn. Each was answered with the look picked in F5, so the lead was
-    /// dressed anew twice a second: a constant flicker. With the wardrobe ON the same outfit was
-    /// left alone and the game stopped asking after a few more. So the game asks again for as
-    /// long as the lead does not wear what it asked for; why it does so there and not in our own
-    /// games is not known.
-    ///
-    /// Only an outfit the wardrobe ON would leave alone counts: one with a body to show that is
-    /// not Lucia's own. Such an outfit asked for `INSIST_TIMES` times, each within `INSIST_GAP`
-    /// of the time before and each replaced, is the game insisting.
-    ///
-    /// Test 1 (2026-12-07) switched the wardrobe ON at that point: the flicker stopped 9 times of
-    /// 9, and the lead then wore the game's outfit, which was the look picked in F5 with one to
-    /// three pieces exchanged, one of them the same every time (c3a087dc:69b66474, "back to
-    /// orange bikini"): the game puts one clothing piece onto whatever the lead wears and asks
-    /// until the lead wears it.
-    fn insisted(&self, appearance: u64) -> u32 {
-        if !self.wearing() || settings::wardrobe(self.index) != Wardrobe::Off || !mem::u8(appearance as usize + 8).is_some_and(|k| k & 0xf == 3) {
-            return 0;
-        }
-        let Some(filed) = mem::u32(appearance as usize + 4) else {
-            return 0;
-        };
-        // What the menu's ON is for this lead.
-        let on = if self.index == 0 { Wardrobe::Auto } else { Wardrobe::On };
-        if self.worn_under(appearance, on, Asked::Weigh, 0).is_some() {
-            return 0;
-        }
-        let now = std::time::Instant::now();
-        let Ok(mut all) = INSIST.lock() else {
-            return 0;
-        };
-        let seen = &mut all[self.index];
-        seen.retain(|(_, when, _)| now.duration_since(*when) < INSIST_GAP);
-        match seen.iter_mut().find(|(f, _, _)| *f == filed) {
-            Some(entry) => {
-                entry.1 = now;
-                entry.2 = entry.2.saturating_add(1);
-                entry.2
-            }
-            None => {
-                if seen.len() < 16 {
-                    seen.push((filed, now, 1));
-                }
-                1
-            }
-        }
-    }
-
-    /// What the outfit at `appearance` has that the worn look has not, and the other way round:
-    /// for the log, when the game insists on it.
-    fn against_worn(&self, appearance: u64) -> String {
-        let text = |list: Vec<&(u32, u32)>| list.iter().map(|(c, w)| format!("{c:08x}:{w:08x}")).collect::<Vec<_>>().join(" ");
-        match (look_pieces(appearance), look_pieces(self.look.load(Relaxed) as u64)) {
-            (Some(theirs), Some(ours)) => format!(
-                "it has, and the outfit picked in F5 has not: [{}]; the outfit picked in F5 has, and it has not: [{}]",
-                text(theirs.iter().filter(|p| !ours.contains(p)).collect()),
-                text(ours.iter().filter(|p| !theirs.contains(p)).collect())
-            ),
-            _ => "its pieces could not be read".to_string(),
-        }
+        self.worn_under(appearance, settings::wardrobe(self.index), 0)
     }
 
     /// `worn` with the wardrobe as `mode`, for what `asked` says; `ped` is the ped being
@@ -1125,7 +1044,7 @@ impl Lead {
     /// (`None`) and the person pass fixes Vicki's person categories on the live ped afterwards.
     /// Only the wardrobe OFF still puts the look picked in F5 in its place (as before), and
     /// the way back keeps its rule for outfits with no body of Lucia's.
-    fn worn_under(&self, appearance: u64, mode: Wardrobe, asked: Asked, _ped: u64) -> Option<u64> {
+    fn worn_under(&self, appearance: u64, mode: Wardrobe, _ped: u64) -> Option<u64> {
         if appearance < 0x1_0000 {
             return None;
         }
@@ -1201,7 +1120,7 @@ impl Lead {
         // 0.10.10: every other outfit of the game's goes on as it is; the person pass queued
         // by the dress/build hooks fixes Vicki's person categories on the ped afterwards.
         // Only the wardrobe OFF still puts the look picked in F5 in its place.
-        if mode == Wardrobe::Off && asked != Asked::Weigh {
+        if mode == Wardrobe::Off {
             return (filed as usize != self.filed.load(Relaxed)).then(|| self.look.load(Relaxed) as u64);
         }
         None
@@ -1209,7 +1128,7 @@ impl Lead {
 
     /// 0.10.10: queues the person pass for the ped the game just dressed in an outfit of its
     /// own (`ped` its address, or 0: the local player, resolved when the pass runs).
-    fn queue_person(&self, ped: u64, appearance: u64) {
+    fn queue_person(&self, ped: u64, appearance: u64, from: u64) {
         if !settings::story_garments() || settings::character(self.index).key != VICKI_KEY || settings::restore() {
             return;
         }
@@ -1217,14 +1136,22 @@ impl Lead {
         let kind = mem::u8(appearance as usize + 8).unwrap_or(0) & 0xf;
         let now = std::time::Instant::now();
         if kind == 1 && id != 0 {
-            // 0.10.10: a single piece the game put on (barber, Kerosene's catalog, a wardrobe
-            // piece): the player's choice, adopted into Vicki's person pieces by the pass.
+            // 0.10.13: the pass's own `DirectEquipItem` comes back through the dress hook as a
+            // kind-1 request from outside the game. It is not a player choice: treating it as
+            // one used to reset the choice deadline and, worse, adopt the hair we had just
+            // re-added as if the player had chosen it.
+            if from >= 0x1000_0000 {
+                return;
+            }
+            // A single piece the game put on (barber, Kerosene's catalog, a wardrobe piece):
+            // the player's choice, adopted by the pass. Kept with the time of the request so a
+            // choice the game failed to land can be put on by the pass itself.
             if let Ok(mut q) = self.person_choices.lock() {
                 if q.len() >= 32 {
                     q.remove(0);
                 }
-                if !q.contains(&id) {
-                    q.push(id);
+                if !q.iter().any(|c| c.item == id) {
+                    q.push(Choice { item: id });
                 }
             }
             if let Ok(mut d) = self.choices_deadline.lock() {
@@ -1249,11 +1176,11 @@ impl Lead {
             filed,
             kind,
             started: now,
-            // A composed look (kind 3) is applied piece by piece as kind-1 looks; the
-            // pass waits for the burst to settle (350 ms of quiet after the last single
-            // piece) before it touches the ped, so it never re-adds a person piece the
-            // game is about to apply itself.
-            next: now + std::time::Duration::from_millis(if kind == 3 { 100 } else { 350 }),
+            // A composed look (kind 3) is applied piece by piece. The pass waits for a
+            // quiet moment in the ped's live list (see `last_change`) before it touches
+            // the ped: adding Vicki's hair in the middle of that burst is what left a
+            // half-applied hairstyle on the ped.
+            next: now + std::time::Duration::from_millis(if kind == 3 { 150 } else { 350 }),
             stage: 0,
             tries: 0,
             asked: now.checked_sub(std::time::Duration::from_millis(500)).unwrap_or(now),
@@ -1643,458 +1570,12 @@ unsafe extern "C" fn outfit_entered(regs: *mut Regs) {
         }
         None if wearing => {
             if settings::story_garments() {
-                lead.queue_person(regs.rcx, regs.rdx);
+                lead.queue_person(regs.rcx, regs.rdx, regs.ret.wrapping_sub(BASE.load(Relaxed) as u64));
             }
             wears_said(lead, "dressed in an outfit left as it is (the person pass runs next)", regs.rdx, regs.rcx, regs.ret);
         }
         None => {}
     }
-}
-
-/// RESEARCH (test 3, 2026-12-07; only writes to the log): who in the game asked for a lead to be
-/// dressed. The wrapper that holds our call site (`game+0x19e4e60`) is called from 18 places;
-/// its own return address stands 0xa8 above the stack pointer it has at the site (three pushes
-/// and `sub rsp, 0x90`), and that stack pointer is the address just above `Regs::ret`. Each
-/// caller is named with the first request it makes, and again at its 2nd, 6th, 50th and 500th.
-///
-/// Test 5: two steps further. Seen 2026-12-07: everything the in-game wardrobe did came from
-/// `game+0x2778386`, in `0x27782f0` ("dress this ped in what a wardrobe state holds": five
-/// pushes and `sub rsp, 0x80`, so its return address stands 0xa8 above its stack pointer).
-/// `0x27782f0` is called from 12 places, most of them reached only through pointers; each one's
-/// own return address stands `APPLIERS[..].1` above its stack pointer (pushes and `sub rsp`
-/// read from the code).
-static WATCHED: Mutex<Vec<([u64; 3], u8, u32)>> = Mutex::new(Vec::new());
-/// The return addresses into the 12 callers of `0x27782f0`, each with the size of its frame.
-const APPLIERS: [(u64, usize); 12] = [
-    (0x277_2214, 0x88),
-    (0x279_92a8, 0x68),
-    (0x27c_5a31, 0x98),
-    (0x27c_5bf8, 0x88),
-    (0x27c_5f0a, 0x88),
-    (0x384_fe08, 0x88),
-    (0x385_057a, 0xa8),
-    (0x385_088c, 0xa8),
-    (0x3c4_3c98, 0x68),
-    (0x3eb_92a7, 0xe8),
-    (0x4ae_e90b, 0x88),
-    (0x5b9_52ed, 0x78),
-];
-
-fn watch(lead: &Lead, regs: &Regs) {
-    let base = BASE.load(Relaxed) as u64;
-    // The wrapper's stack pointer at our site, and its own return address.
-    let frame = std::ptr::from_ref(regs) as usize + std::mem::size_of::<Regs>();
-    let Some(first) = mem::u64(frame + 0xa8).map(|a| a.wrapping_sub(base)) else {
-        return;
-    };
-    let mut from = [first, 0, 0];
-    if first == 0x277_8386 {
-        // The stack pointer of 0x27782f0 at its call of the wrapper, then of its caller.
-        let second = frame + 0xa8 + 8;
-        if let Some(back) = mem::u64(second + 0xa8).map(|a| a.wrapping_sub(base)) {
-            from[1] = back;
-            if let Some((_, size)) = APPLIERS.iter().find(|(ret, _)| *ret == back) {
-                from[2] = mem::u64(second + 0xa8 + 8 + size).map_or(0, |a| a.wrapping_sub(base));
-            }
-        }
-    }
-    let kind = mem::u8(regs.rdx as usize + 8).unwrap_or(0) & 0xf;
-    let Ok(mut seen) = WATCHED.lock() else {
-        return;
-    };
-    let times = match seen.iter_mut().find(|(f, k, _)| *f == from && *k == kind) {
-        Some(entry) => {
-            entry.2 = entry.2.saturating_add(1);
-            entry.2
-        }
-        None => {
-            if seen.len() >= 256 {
-                return;
-            }
-            seen.push((from, kind, 1));
-            1
-        }
-    };
-    if matches!(times, 1 | 2 | 6 | 50 | 500) {
-        let name = |a: u64| if a < 0x1000_0000 { format!("game+{a:#x}") } else { "outside the game (the mod itself: an outfit picked in F5)".to_string() };
-        let mut who = name(from[0]);
-        for further in &from[1..] {
-            if *further != 0 {
-                who.push_str(" <- ");
-                who.push_str(&name(*further));
-            }
-        }
-        say(format_args!(
-            "watch: {} is to be dressed, asked by {who}: a look of kind {kind}, id {:#010x} filed {:#010x}, mode {}; time {times} this way",
-            lead.name,
-            mem::u32(regs.rdx as usize).unwrap_or(0),
-            mem::u32(regs.rdx as usize + 4).unwrap_or(0),
-            regs.r8 as u8
-        ));
-    }
-}
-
-/// RESEARCH (test 6, 2026-12-07; only writes to the log): the composer's "add a piece"
-/// (`rcx` -> {component, variant}, `edx` the state's handle). Seen the same day: the in-game
-/// wardrobe is script code, which dresses a ped through the script command `game+0x3e829c0`;
-/// two more script commands next to it (`0x3e82810`, `0x3e82870`) add pieces through
-/// `0x3eb9560` and `0x3eb94c0`. Every piece a script adds is written down (800 at most, anew
-/// each session); the other callers (the game's own outfits for everybody) are only counted.
-const ADD_PIECE: usize = 0x01d8_e120;
-const ADD_PIECE_PROLOGUE: [u8; 16] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28];
-/// Lines written this session, and how often each caller added a piece.
-static ADDED: Mutex<(u32, Vec<(u64, u32)>)> = Mutex::new((0, Vec::new()));
-/// How many times this session the surroundings of the marker piece's source were written.
-static FOLLOWED: AtomicU64 = AtomicU64::new(0);
-
-unsafe extern "C" fn piece_added(regs: *mut Regs) {
-    let regs = unsafe { &mut *regs };
-    let from = regs.ret.wrapping_sub(BASE.load(Relaxed) as u64);
-    let piece = (mem::u32(regs.rcx as usize).unwrap_or(0), mem::u32(regs.rcx as usize + 4).unwrap_or(0));
-    let Ok(mut added) = ADDED.lock() else {
-        return;
-    };
-    let times = match added.1.iter_mut().find(|(f, _)| *f == from) {
-        Some(entry) => {
-            entry.1 = entry.1.saturating_add(1);
-            entry.1
-        }
-        None => {
-            if added.1.len() >= 128 {
-                return;
-            }
-            added.1.push((from, 1));
-            1
-        }
-    };
-    let script = (0x03e8_0000..0x03ec_0000).contains(&from);
-    if script && added.0 < 800 {
-        added.0 += 1;
-        drop(added);
-        say(format_args!(
-            "watch: a script adds the piece {:08x}:{:08x} to state {:#x} (through game+{from:#x}; r8 {}, r9 {}; read from {:#x})",
-            piece.0, piece.1, regs.rdx as u32, regs.r8 as u8, regs.r9 as u8, regs.rcx
-        ));
-        // Test 10: where the script read the piece from. For the first piece of the outfit saved
-        // as Vicki in look 14 (5981b546), the words around that address are written: if the
-        // script hands over its own record, this is the saved list or one step from it. Three
-        // times a session at most; a row that cannot be read is left out.
-        if piece.0 == 0x5981_b546 && FOLLOWED.fetch_add(1, Relaxed) < 3 {
-            let place = regs.rcx as usize;
-            say(format_args!("research: the script's 5981b546 was read from {place:#x}; the words around, from -0x200 to +0x400:"));
-            for row in 0..0x18 {
-                let at = place.wrapping_sub(0x200) + row * 0x40;
-                let mut bytes = [0u8; 0x40];
-                if mem::bytes(at, &mut bytes) {
-                    let mut text = String::new();
-                    for w in bytes.chunks_exact(4) {
-                        let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
-                        if v == 0 {
-                            text.push_str(" .");
-                        } else {
-                            text.push_str(&format!(" {v:x}"));
-                        }
-                    }
-                    say(format_args!("research:   {:+#06x}:{text}", at as i64 - place as i64));
-                }
-            }
-        }
-    } else if matches!(times, 1 | 100 | 10_000) {
-        drop(added);
-        let who = if from < 0x1000_0000 { format!("game+{from:#x}") } else { "the mod itself".to_string() };
-        say(format_args!(
-            "watch: pieces are added by {who}: {times} so far (this one {:08x}:{:08x} to state {:#x})",
-            piece.0, piece.1, regs.rdx as u32
-        ));
-    }
-}
-
-/// TEST 12 (2026-12-07 night): the game's "finish a state" (`game+0x2773c10`: `ecx` the state's
-/// handle, `rdx` a list of 32-bit ids, `r8` a list of 12-byte records, both with the count at
-/// `+4` and the pointer at `+8`). Read from the code the same evening: a script makes a state,
-/// adds its few items, FINISHES it (this routine adds the base pieces and composes; after it
-/// the state cannot be changed: `CLEAR_STATE` only empties a state whose `+0x7c` is still 0),
-/// then dresses the ped from it (`game+0x27782f0`). The 12-byte records are taken to be looks
-/// (id, filed, kind): the base the items are laid over.
-///
-/// Written down, 300 times a session at most: the handle, the ids, the looks, the items the
-/// state holds so far, its three marks.
-///
-/// And the fix tried here: for a lead who plays as a character with the wardrobe OFF, a state
-/// whose base is the look that lead wears (the very look picked in F5, or one with the same
-/// pieces) has the script's items taken out before it is finished. The game then composes
-/// and puts on its own state, which is the look picked in F5: nothing is refused and nothing
-/// answered falsely. `Lead::worn` leaves such an outfit alone (same pieces as the worn look).
-const FINISH_STATE: usize = 0x0277_3c10;
-const FINISH_STATE_PROLOGUE: [u8; 19] = [0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0xA8, 0x00, 0x00, 0x00];
-const FROM_STATE: usize = 0x0277_82f0;
-const FROM_STATE_PROLOGUE: [u8; 13] = [0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00];
-static FINISHES_SAID: AtomicU64 = AtomicU64::new(0);
-static FROM_STATE_SAID: AtomicU64 = AtomicU64::new(0);
-
-/// The items a state holds now: the pairs behind `+0x50` of its entry, `+0x4c` of them.
-fn state_items(entry: usize) -> Pieces {
-    let (Some(count), Some(pairs)) = (mem::u32(entry + 0x4c).filter(|n| *n <= 255), mem::u64(entry + 0x50)) else {
-        return Vec::new();
-    };
-    (0..count as usize).filter_map(|i| Some((mem::u32(pairs as usize + i * 8)?, mem::u32(pairs as usize + i * 8 + 4)?))).collect()
-}
-
-unsafe extern "C" fn state_finished(regs: *mut Regs) {
-    let regs = unsafe { &*regs };
-    // 0.10.4: `research` only. Said and traversed nothing otherwise (this hook used to take the
-    // game's composer lock on every state the game finished — driving, with NPCs changing
-    // outfits, put it on the game's main thread many times a second).
-    if !settings::research() {
-        return;
-    }
-    let handle = regs.rcx as u32;
-    let c = composer();
-    // SAFETY: the game's own getter for a state's entry, under the game's lock for its composer.
-    let entry = unsafe {
-        (c.lock)(c.the_lock);
-        let entry = (c.entry_of)(handle) as usize;
-        (c.unlock)(c.the_lock);
-        entry
-    };
-    if entry < 0x1_0000 {
-        return;
-    }
-    let items = state_items(entry);
-    let list = |at: u64| (mem::u32(at as usize + 4).unwrap_or(0).min(8) as usize, mem::u64(at as usize + 8).unwrap_or(0) as usize);
-    let (ids, ids_at) = list(regs.rdx);
-    let (looks, looks_at) = list(regs.r8);
-    let said = FINISHES_SAID.fetch_add(1, Relaxed) < 300;
-    if said {
-        let ids_text: Vec<String> = (0..ids).map(|i| format!("{:#x}", mem::u32(ids_at + i * 4).unwrap_or(0))).collect();
-        let looks_text: Vec<String> = (0..looks)
-            .map(|i| format!("{:08x}/{:08x}/{:08x}", mem::u32(looks_at + i * 12).unwrap_or(0), mem::u32(looks_at + i * 12 + 4).unwrap_or(0), mem::u32(looks_at + i * 12 + 8).unwrap_or(0)))
-            .collect();
-        say(format_args!(
-            "finish: state {handle:#x} is finished (asked from game+{:#x}; r9 {:#x}): ids [{}], looks [{}], marks {:?}/{:?}/{:?}, {} items so far: {}",
-            regs.ret.wrapping_sub(BASE.load(Relaxed) as u64),
-            regs.r9 as u32,
-            ids_text.join(", "),
-            looks_text.join(", "),
-            mem::u8(entry + 0x7b),
-            mem::u8(entry + 0x7c),
-            mem::u8(entry + 0x7d),
-            items.len(),
-            shown(&items)
-        ));
-    }
-    // Test 18: with look 14 loaded, the reported save's script dresses the lead through this
-    // routine as well as through the merge (the ids are states: seen [0x150046, 0x70047]), and
-    // Lucia's tank top came in here. The listed states get the same treatment as there.
-    let listed: Vec<u32> = (0..ids).filter_map(|i| mem::u32(ids_at + i * 4)).collect();
-    fit_states(handle, regs.ret, &listed, "finish");
-}
-
-/// TEST 13 (2026-12-07 night). Test 12 showed the fight in the reported save does not go
-/// through "finish a state" at all: every 0.4 s a script makes an item state holding ONE piece
-/// (Lucia's pendant, c3a087dc:69b66474), has `game+0x27a4e60` put a new state together from
-/// a list of states (`rdx`: the count at `+4`, the handles behind `+8`), and dresses Lucia
-/// from the new one. Read from the code: `0x27a50f0` empties the new state and copies every
-/// listed state's pieces into it, the first one as it is (the base: what the ped has on), the
-/// others as items laid over it.
-///
-/// Here, before the game does so: if the base state holds exactly the pieces of the look a
-/// lead wears as a character with the wardrobe OFF, the other listed states are emptied
-/// (`CLEAR_STATE`, which the game allows on a state not yet composed). The new state then
-/// comes out as the look picked in F5, and the game puts on its own state. Written down, 300
-/// times a session at most.
-const MERGE_STATES: usize = 0x027a_4e60;
-static MERGES_SAID: AtomicU64 = AtomicU64::new(0);
-
-unsafe extern "C" fn states_merged(regs: *mut Regs) {
-    let regs = unsafe { &*regs };
-    // 0.10.4: `research` only, as `state_finished` above.
-    if !settings::research() {
-        return;
-    }
-    let count = mem::u32(regs.rdx as usize + 4).unwrap_or(0).min(8) as usize;
-    let at = mem::u64(regs.rdx as usize + 8).unwrap_or(0) as usize;
-    let ids: Vec<u32> = (0..count).filter_map(|i| mem::u32(at + i * 4)).collect();
-    fit_states(regs.rcx as u32, regs.ret, &ids, "merge");
-}
-
-/// 0.10.4: the whole TEST 20 chain is gone — `GAME_VIEW`, `COMPOSED_FROM`, `PENDING_BODY`,
-/// `FILLS`, `VIEW_SAID`, the "fill a state from a ped" pair, and the rewrite of the states in
-/// `fit_states` (the wardrobe-OFF fix never shipped on: `TEST_20` was false from the day it was
-/// written). The state hooks stay placed; with `research` off they do nothing at all.
-
-/// The states the game is about to put the state `new` together from (`ids`: the first is the
-/// base, the others are laid over it), for the log only (`research`); see `states_merged`.
-/// `what` names the routine in the log, `ret` its caller.
-fn fit_states(new: u32, ret: u64, ids: &[u32], what: &str) {
-    if ids.is_empty() {
-        return;
-    }
-    let c = composer();
-    let items_of = |id: u32| -> Pieces {
-        // SAFETY: the game's own getter for a state's entry, under the game's lock for its composer.
-        let entry = unsafe {
-            (c.lock)(c.the_lock);
-            let entry = (c.entry_of)(id) as usize;
-            (c.unlock)(c.the_lock);
-            entry
-        };
-        if entry < 0x1_0000 { Vec::new() } else { state_items(entry) }
-    };
-    let base = items_of(ids[0]);
-    let said = MERGES_SAID.fetch_add(1, Relaxed) < 300;
-    if said {
-        let others: Vec<String> = ids[1..].iter().map(|id| format!("{id:#x} [{}]", shown(&items_of(*id)))).collect();
-        say(format_args!(
-            "{what}: state {new:#x} is put together (asked from game+{:#x}) from the base {:#x} ({} pieces) and {} more: {}",
-            ret.wrapping_sub(BASE.load(Relaxed) as u64),
-            ids[0],
-            base.len(),
-            ids.len() - 1,
-            others.join(", ")
-        ));
-    }
-    if settings::restore() || base.is_empty() {
-        return;
-    }
-    // 0.10.4: what follows was the TEST 20 rewrite of the states (the wardrobe-OFF fix): dead
-    // code from the day it was written (`TEST_20` false). Only the log line above ships now.
-}
-
-/// TEST 12: the game dresses a ped from a state (`rcx` the ped, `edx` the state's handle): which
-/// state goes onto which lead, written down (200 times a session at most).
-unsafe extern "C" fn state_put_on(regs: *mut Regs) {
-    let regs = unsafe { &*regs };
-    if regs.rcx < 0x1_0000 {
-        return;
-    }
-    // 0.10.4: `research` only, as `state_finished` above.
-    if !settings::research() {
-        return;
-    }
-    let Some(lead) = mem::u64(regs.rcx as usize + 0x20).and_then(lead_of_record) else {
-        return;
-    };
-    if FROM_STATE_SAID.load(Relaxed) >= 200 {
-        return;
-    }
-    FROM_STATE_SAID.fetch_add(1, Relaxed);
-    say(format_args!(
-        "finish: state {:#x} is put on {}'s ped {:#x} (asked from game+{:#x})",
-        regs.rdx as u32,
-        lead.name,
-        regs.rcx,
-        regs.ret.wrapping_sub(BASE.load(Relaxed) as u64)
-    ));
-}
-
-/// Before the dress call in the game's wrapper: a repeat of the last replaced request for the
-/// same ped within a second is answered "done" (`rax` = 1) and left out.
-unsafe extern "C" fn dress_called(regs: *mut Regs) {
-    let regs = unsafe { &mut *regs };
-    regs.rax = 0;
-    if regs.rcx < 0x1_0000 {
-        return;
-    }
-    let Some(lead) = mem::u64(regs.rcx as usize + 0x20).and_then(lead_of_record) else {
-        return;
-    };
-    watch(lead, regs);
-    // 0.10.10: a single piece the game puts on the lead's ped (kind 1: a wardrobe piece, a
-    // barber choice, Kerosene's): logged once per item; the person pass's "live pieces
-    // changed" line says whether it actually landed on the ped.
-    if regs.rdx >= 0x1_0000 {
-        let mut look = [0u8; 12];
-        if mem::bytes(regs.rdx as usize, &mut look) && look[8] & 0xf == 1 {
-            let item = u32::from_le_bytes([look[0], look[1], look[2], look[3]]);
-            if item != 0 {
-                let mut asked = EQUIP_ASKED.lock().ok();
-                let fresh = match asked.as_mut() {
-                    Some(v) => {
-                        if v.len() >= 256 {
-                            v.remove(0);
-                        }
-                        !v.contains(&item)
-                    }
-                    None => false,
-                };
-                if fresh {
-                    if let Some(v) = asked.as_mut() {
-                        v.push(item);
-                    }
-                    if PERSON_SAID.fetch_add(1, Relaxed) < 4000 {
-                        say(format_args!("{} wears: the game puts the single piece {item:08x} on (the person pass checks whether it lands)", lead.name));
-                    }
-                }
-            }
-        }
-    }
-    if lead.worn(regs.rdx, regs.rcx).is_none() {
-        return;
-    }
-    let mut look = [0u8; 12];
-    if !mem::bytes(regs.rdx as usize, &mut look) {
-        return;
-    }
-    let asked = (regs.rcx, look, regs.r8 as u8, regs.r9 as u32);
-    let now = std::time::Instant::now();
-    let Ok(mut last) = WEARS_LAST.lock() else {
-        return;
-    };
-    // Never an outfit the game put together itself (kind 3: the wardrobe's, a shop's, a
-    // save's). The filter was made for a look of kind 1 asked for 14 times a second without
-    // end (after a grenade, 2026-12-02). Answered "done" without the call, the game waits for
-    // an outfit that never comes: on 2026-12-05 one such answer in the wardrobe (as Mandy,
-    // 22:36:22) was followed by a load that never finished, and the same answer given on
-    // purpose in 0.5.6 left the quick menu dead.
-    let composed = look[8] & 0xf == 3;
-    // Test 2 (2026-12-07): the one case in which an outfit of kind 3 is answered "done" after
-    // all. The game has asked for this very outfit `INSIST_TIMES` times in a row and was given
-    // the look picked in F5 each time (`Lead::insisted`): the lead wears that look already, and
-    // dressing them in it once more is only the flicker. The game goes on asking; nothing is
-    // dressed. Six in a row is twice the most our own games have asked (3), so the wardrobe's
-    // and the menus' requests, where a "done" without the call did harm, stay as they are.
-    //
-    // WITHDRAWN the same evening (`INSIST_DONE` false). It held the look and ended the asking,
-    // here and in the reporter's game; but with it he could load no save but the autosave, on
-    // two builds of the runtime: a loading screen without end. The load waits for the outfit it
-    // asked for, as on 2026-12-05. The count and the log line stay; the request is dressed.
-    if composed {
-        let times = lead.insisted(regs.rdx);
-        if times >= INSIST_TIMES && !INSIST_DONE {
-            if times == INSIST_TIMES {
-                say(format_args!(
-                    "{} wears: the game asked {times} times in a row for an outfit of its own (filed {:#010x}) and was given the outfit picked in F5 each time (only noted: it is dressed again each time); {}",
-                    lead.name,
-                    u32::from_le_bytes([look[4], look[5], look[6], look[7]]),
-                    lead.against_worn(regs.rdx)
-                ));
-            }
-        } else if times >= INSIST_TIMES {
-            regs.rax = 1;
-            if times == INSIST_TIMES {
-                say(format_args!(
-                    "{} wears: the game asked {times} times in a row for an outfit of its own (filed {:#010x}) and was given the outfit picked in F5 each time: from now on this request is answered \"done\" and nobody is dressed again; {}",
-                    lead.name,
-                    u32::from_le_bytes([look[4], look[5], look[6], look[7]]),
-                    lead.against_worn(regs.rdx)
-                ));
-            } else if times % 200 == 0 {
-                say(format_args!("{} wears: the game still asks for that outfit (filed {:#010x}): {times} times in a row so far, answered \"done\"", lead.name, u32::from_le_bytes([look[4], look[5], look[6], look[7]])));
-            }
-            return;
-        }
-    }
-    if let Some((before, when)) = last.as_ref() {
-        if !composed && *before == asked && now.duration_since(*when) < WEARS_RUN {
-            regs.rax = 1;
-            let n = WEARS_SKIPPED.fetch_add(1, Relaxed) + 1;
-            if n == 1 || n % 1000 == 0 {
-                say(format_args!("{} wears: a repeat of the last request for the same ped was left out ({n} so far)", lead.name));
-            }
-        }
-    }
-    *last = Some((asked, now));
 }
 
 /// TEST 22 (2026-12-08), "body: theirs" with the lead's own identity and a choice of moves.
@@ -2306,7 +1787,7 @@ unsafe extern "C" fn build_entered(regs: *mut Regs) {
         wears_said(lead, if wearing { "built in the other look" } else { "built in their own default look" }, regs.rdx, 0, regs.ret);
         regs.rdx = look;
     } else if wearing && settings::story_garments() {
-        lead.queue_person(0, regs.rdx);
+        lead.queue_person(0, regs.rdx, regs.ret.wrapping_sub(BASE.load(Relaxed) as u64));
         wears_said(lead, "built in an outfit left as it is (the person pass runs next)", regs.rdx, 0, regs.ret);
     }
 }
@@ -2316,14 +1797,6 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
     if IN_TICK.load(Relaxed) {
         return;
     }
-    // Research: the watch on add-a-piece writes its lines anew in each session.
-    if let Ok(mut added) = ADDED.lock() {
-        added.0 = 0;
-    }
-    FOLLOWED.store(0, Relaxed);
-    FINISHES_SAID.store(0, Relaxed);
-    FROM_STATE_SAID.store(0, Relaxed);
-    MERGES_SAID.store(0, Relaxed);
     PERSON_SAID.store(0, Relaxed);
     for lead in &LEADS {
         // 0.10.6: a new session ends any pending wait and the rule before it.
@@ -2363,9 +1836,6 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
             lead.stand_in_files();
         }
     }
-    if let Ok(mut last) = WEARS_LAST.lock() {
-        *last = None;
-    }
     if let Ok(mut seen) = PIECES_SEEN.lock() {
         seen.clear();
     }
@@ -2390,6 +1860,9 @@ fn person_pass_say(text: std::fmt::Arguments) {
 /// was compared (0.10.10: the game's own pieces the person pass leaves alone, clothes and
 /// accessories above all, so a change there is the game's or the player's doing).
 static LIVE_CHANGE_SAY: AtomicU64 = AtomicU64::new(0);
+/// 0.10.15: self-test runs are counted so a healthy "OK" line is written rarely (every 20th),
+/// while a broken invariant is written every time. Keeps the shared log budget for real events.
+static SELFTEST_RUNS: AtomicU64 = AtomicU64::new(0);
 
 fn person_next(lead: &Lead, next: Option<std::time::Instant>, stage: Option<u8>) {
     if let Ok(mut slot) = lead.reconcile.lock() {
@@ -2402,6 +1875,62 @@ fn person_next(lead: &Lead, next: Option<std::time::Instant>, stage: Option<u8>)
             }
             _ => *slot = None,
         }
+    }
+}
+
+/// 0.10.15: a READ-ONLY self-test of the person pass. It only reads the live MetaPed list and
+/// the snapshot and writes a log line — it never equips, removes or changes the ped, so it can
+/// never fight the game or Kerosene for ownership of the ped. 0.10.22: the head is not ours at
+/// all (hair, hair colour, hair layers and headwear are left to the game / Kerosene), so the
+/// only invariant it reports is a lost Vicki face anchor. Called at most once per `selftest_ms`.
+fn person_selftest(
+    lead: &Lead,
+    now: std::time::Instant,
+    live_now: &Option<(u64, Vec<crate::metaped::Comp>, Vec<Live>)>,
+    snapshot: Option<&Vec<KeptPiece>>,
+) {
+    if !settings::selftest() {
+        return;
+    }
+    let due = match lead.last_selftest.lock() {
+        Ok(mut at) => match *at {
+            Some(t) if now.saturating_duration_since(t) < std::time::Duration::from_millis(settings::selftest_ms()) => return,
+            _ => {
+                *at = Some(now);
+                true
+            }
+        },
+        Err(_) => return,
+    };
+    if !due {
+        return;
+    }
+    let Some((ped, _live, pairs)) = live_now else { return };
+    let vicki_face = logic::is_vicki_face(pairs);
+
+    let mut problems: Vec<String> = Vec::new();
+    if !vicki_face {
+        let missing: Vec<String> = logic::ANCHORS.iter().filter(|a| !pairs.contains(a)).map(|(c, i)| format!("{c:08x}:{i:08x}")).collect();
+        problems.push(format!("Vicki face anchors missing ({})", missing.join(" ")));
+    }
+
+    let snapshot_desc = match snapshot {
+        None => "none".into(),
+        Some(k) => format!("{} pieces", k.len()),
+    };
+    let state = format!(
+        "ped {ped:#x}: {} live pieces, {} Vicki face, snapshot {} (head left to the game)",
+        pairs.len(),
+        if vicki_face { "IN" } else { "NOT IN" },
+        snapshot_desc
+    );
+    let run = SELFTEST_RUNS.fetch_add(1, Relaxed);
+    if problems.is_empty() {
+        if run % 20 == 0 {
+            person_pass_say(format_args!("{} wears: selftest: OK — {state}", lead.name));
+        }
+    } else {
+        person_pass_say(format_args!("{} wears: selftest: {} — {state}", lead.name, problems.join("; ")));
     }
 }
 
@@ -2421,6 +1950,15 @@ fn person_tick() {
             if let Ok(mut l) = lead.last_live.lock() {
                 l.take();
             }
+            if let Ok(mut at) = lead.last_change.lock() {
+                at.take();
+            }
+            if let Ok(mut at) = lead.last_selftest.lock() {
+                at.take();
+            }
+            if let Ok(mut h) = lead.handed.lock() {
+                h.clear();
+            }
             continue;
         }
         let now_ped = lead.player_ped().or_else(|| Some(local_player()).filter(|p| *p >= 0x1_0000));
@@ -2438,7 +1976,13 @@ fn person_tick() {
                 let mut kept = Vec::with_capacity(logic::VICKI_PERSON.len());
                 let mut all = true;
                 for expected in &logic::VICKI_PERSON {
-                    match live.iter().find(|c| c.cat == expected.cat && c.item == expected.item) {
+                    // 0.10.22: the snapshot holds only Vicki's face and body (28 pieces).
+                    // The whole head (hair, colour, layers, headwear) is the game's / Kerosene's.
+                    if logic::is_hair_cat(expected.cat) {
+                        continue;
+                    }
+                    let found = live.iter().find(|c| c.cat == expected.cat && c.item == expected.item);
+                    match found {
                         Some(c) => {
                             let key = c.key.or_else(|| crate::metaped::build_key(*ped, c.item, logic::pack_arg(expected.pack)));
                             match key {
@@ -2461,10 +2005,9 @@ fn person_tick() {
                             *slot = Some(kept.clone());
                             drop(slot);
                             person_pass_say(format_args!(
-                                "{} wears: person pass: captured Vicki's person pieces from the live ped {ped:#x} ({} pieces, hair {:08x})",
+                                "{} wears: person pass: captured Vicki's person pieces from the live ped {ped:#x} ({} face/body pieces)",
                                 lead.name,
-                                kept.len(),
-                                kept.iter().find(|k| k.cat == 0x864b_03ae).map_or(0, |k| k.item)
+                                kept.len()
                             ));
                         }
                     }
@@ -2476,7 +2019,7 @@ fn person_tick() {
         // person pieces instead of being reverted. Only on a ped in Vicki's own state (all
         // three of her face anchors: during a composed look's application one anchor is always
         // another character's, so those pieces are never adopted).
-        let choices: Vec<u32> = match lead.person_choices.try_lock() {
+        let choices: Vec<Choice> = match lead.person_choices.try_lock() {
             Ok(mut q) if !q.is_empty() => {
                 if live_now.is_some() {
                     std::mem::take(&mut *q)
@@ -2492,23 +2035,26 @@ fn person_tick() {
                 if logic::is_vicki_face(pairs) {
                     if let Ok(mut slot) = lead.person.lock() {
                         if let Some(kept) = slot.as_mut() {
-                            for item in choices {
-                                let Some(c) = live.iter().find(|c| c.item == item) else {
-                                    pending.push(item);
+                            for choice in choices {
+                                let item = choice.item;
+                                let found = live.iter().find(|c| c.item == item).copied();
+                                // A choice not on the ped yet may still be landing (Kerosene's
+                                // single-piece put-on): leave it pending, the deadline drains it.
+                                let Some(c) = found else {
+                                    pending.push(choice);
                                     continue;
                                 };
+                                // 0.10.22: head-worn choices (hair, colour, layers, headwear) are
+                                // the game's / Kerosene's / the player's: not in Vicki's face/body
+                                // snapshot, so they are dropped untouched.
                                 let Some(k) = kept.iter_mut().find(|k| k.cat == c.cat) else {
-                                    pending.push(item);
                                     continue;
                                 };
-                                if k.item == c.item {
-                                    if let Some(key) = c.key {
-                                        k.key = key;
-                                    }
+                                let Some(key) = c.key.or_else(|| crate::metaped::build_key(*ped, c.item, 0)) else {
+                                    pending.push(choice);
                                     continue;
-                                }
-                                let key = c.key.or_else(|| crate::metaped::build_key(*ped, c.item, 0));
-                                if let Some(key) = key {
+                                };
+                                if k.item != c.item {
                                     let was = k.item;
                                     k.item = c.item;
                                     k.key = key;
@@ -2517,7 +2063,7 @@ fn person_tick() {
                                         lead.name, c.cat
                                     ));
                                 } else {
-                                    pending.push(item);
+                                    k.key = key;
                                 }
                             }
                         }
@@ -2574,6 +2120,9 @@ fn person_tick() {
                     *last = Some(pairs.clone());
                 }
                 if !changed.0.is_empty() || !changed.1.is_empty() {
+                    if let Ok(mut at) = lead.last_change.lock() {
+                        *at = Some(now);
+                    }
                     let tick = LIVE_CHANGE_SAY.fetch_add(1, Relaxed);
                     if tick < 4000 && tick % 10 == 0 {
                         person_pass_say(format_args!(
@@ -2586,6 +2135,9 @@ fn person_tick() {
                 }
             }
         }
+        // 0.10.15: read-only self-test of the person pass. Never touches the ped.
+        let selftest_snapshot = lead.person.lock().ok().and_then(|p| p.clone());
+        person_selftest(lead, now, &live_now, selftest_snapshot.as_ref());
         // The queued pass, if due.
         let due = {
             let Ok(mut slot) = lead.reconcile.lock() else { continue };
@@ -2598,6 +2150,14 @@ fn person_tick() {
             }
         };
         let Some((ped, id, filed, kind, started, stage, tries, asked)) = due else { continue };
+        // A composed look is applied piece by piece. Adding Vicki's hair in the middle of
+        // that burst is what left a half-applied hairstyle on the ped: wait for a quiet
+        // moment (at most a second into the request) before touching the live look.
+        let quiet = lead.last_change.lock().ok().and_then(|at| *at).map_or(true, |at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(settings::pass_settle_ms()));
+        if !quiet && now.saturating_duration_since(started) < std::time::Duration::from_secs(1) {
+            person_next(lead, Some(now + std::time::Duration::from_millis(100)), None);
+            continue;
+        }
         let resolved = if ped >= 0x1_0000 {
             Some(ped)
         } else {
@@ -2625,6 +2185,9 @@ fn person_tick() {
             Some(kept) => kept.iter().map(|k| PersonPiece { cat: k.cat, item: k.item, pack: vicki_logic::DEFAULT_PACK }).collect(),
             None => logic::seed_person().to_vec(),
         };
+        // 0.10.22: only Vicki's face and body (28 pieces) are expected; the whole head is left
+        // to the game / Kerosene / the player and never compared, added or removed.
+        let expected: Vec<PersonPiece> = expected.into_iter().filter(|p| !logic::is_hair_cat(p.cat)).collect();
         let diff = logic::person_diff(&pairs, &expected);
         if diff.is_empty() {
             if stage > 0 {
@@ -2646,14 +2209,15 @@ fn person_tick() {
             person_next(lead, None, None);
             continue;
         }
-        if now.saturating_duration_since(started) > std::time::Duration::from_secs(10) || tries > 120 {
+        // A whole-look rebuild (Kerosene 0.13.x) takes seconds and refuses single-piece
+        // equips while it runs: the pass keeps trying for a while.
+        if now.saturating_duration_since(started) > std::time::Duration::from_secs(25) || tries > 90 {
             person_pass_say(format_args!(
-                "{} wears: person pass: ped {ped:#x} outfit id {id:#010x}: given up after {:.1} s ({} tries): {} still to remove, {} extra layers, {} still to add",
+                "{} wears: person pass: ped {ped:#x} outfit id {id:#010x}: given up after {:.1} s ({} tries): {} still to remove, {} still to add",
                 lead.name,
                 now.saturating_duration_since(started).as_secs_f32(),
                 tries,
                 diff.remove.len(),
-                diff.extras.len(),
                 diff.add.len()
             ));
             person_next(lead, None, None);
@@ -2661,76 +2225,130 @@ fn person_tick() {
         }
         if stage == 0 {
             person_pass_say(format_args!(
-                "{} wears: person pass: ped {ped:#x} outfit id {id:#010x} filed {filed:#010x} kind {kind} ({} live pieces, {}/{} captured): remove [{}]; extras [{}]; add [{}]",
+                "{} wears: person pass: ped {ped:#x} outfit id {id:#010x} filed {filed:#010x} kind {kind} ({} live pieces, {}/{} captured): remove [{}]; add [{}]",
                 lead.name,
                 live.len(),
                 snapshot.as_ref().map_or(0, |k| k.len()),
                 logic::VICKI_PERSON.len(),
                 diff.remove.iter().map(|(c, i)| format!("{c:08x}:{i:08x}")).collect::<Vec<_>>().join(" "),
-                diff.extras.iter().map(|(c, i)| format!("{c:08x}:{i:08x}")).collect::<Vec<_>>().join(" "),
                 diff.add.iter().map(|p| format!("{:08x}:{:08x}", p.cat, p.item)).collect::<Vec<_>>().join(" ")
             ));
         }
         // Additions first: the ped must hold Vicki's piece (or the player's chosen one) before
         // anything is taken off, so a category (above all the hair) is never left empty and a
         // hairstyle is never removed before the new one is loaded and on: never bald.
-        let mut waiting = false;
-        let mut asked_at = asked;
+        let asked_at = asked;
+        // 0.10.20: assets are requested for every missing piece of the pass, not just the first
+        // one: a single shared rate limit serialised 28 asset loads and kept Vicki's face off
+        // the ped for almost a minute after the mod was switched off and on again.
+        let can_request = now.saturating_duration_since(asked_at) >= std::time::Duration::from_millis(500);
+        let mut requested_any = false;
         for p in &diff.add {
-            let key = snapshot
+            // 0.10.20: DirectEquipItem hands the piece to the game's outfit queue, which applies
+            // it a moment later (about 25 ms a piece). Asking again on every 300 ms retry before
+            // it had landed re-queued all 28 pieces over and over: the queue grew far faster
+            // than the game drained it and Vicki's face took ~55 s to land. Leave a piece alone
+            // until it shows up on the live ped or `pass_hand_ms` has passed.
+            if let Ok(mut h) = lead.handed.lock() {
+                let grace = std::time::Duration::from_millis(settings::pass_hand_ms());
+                h.retain(|&(_, _, at)| now.saturating_duration_since(at) < grace);
+                if h.iter().any(|&(c, i, _)| c == p.cat && i == p.item) {
+                    continue;
+                }
+            }
+            // The keys to try: the snapshot's own key when there is one; otherwise the
+            // key built with the ped's gender as the model record reads it, and — when
+            // that read is not female — the female key as well (a whole-look rebuild
+            // can leave the record reading gender 0, which the game refuses).
+            let mut keys: Vec<[u8; 12]> = Vec::new();
+            if let Some(k) = snapshot
                 .as_ref()
                 .and_then(|k| k.iter().find(|k| k.cat == p.cat && k.item == p.item).map(|k| k.key))
-                .or_else(|| crate::metaped::build_key(ped, p.item, logic::pack_arg(p.pack)));
-            let Some(key) = key else {
-                waiting = true;
+            {
+                keys.push(k);
+            }
+            // The keys built from the ped's gender as the model record reads it,
+            // and — when that read is not female — the female key as well (a
+            // whole-look rebuild can leave the record reading gender 0, which
+            // the game refuses). Tried after the snapshot's own key: a captured
+            // key can be stale after a rebuild.
+            let read_gender = crate::metaped::gender_of(ped).unwrap_or(0);
+            if let Some(k) = crate::metaped::build_key_g(p.item, logic::pack_arg(p.pack), read_gender) {
+                if keys.last() != Some(&k) {
+                    keys.push(k);
+                }
+            }
+            if read_gender != 1 {
+                if let Some(k) = crate::metaped::build_key_g(p.item, logic::pack_arg(p.pack), 1) {
+                    if keys.last() != Some(&k) {
+                        keys.push(k);
+                    }
+                }
+            }
+            let Some(first) = keys.first() else {
                 if stage == 0 {
                     person_pass_say(format_args!("{} wears: person pass: ped {ped:#x}: no key for Vicki's {:08x}:{:08x}", lead.name, p.cat, p.item));
                 }
                 continue;
             };
-            if !crate::metaped::resident(&key) {
-                waiting = true;
-                if now.saturating_duration_since(asked_at) >= std::time::Duration::from_millis(500) {
-                    crate::metaped::request(&key);
-                    asked_at = now;
-                    if let Ok(mut slot) = lead.reconcile.lock() {
-                        if let Some(t) = slot.as_mut() {
-                            t.asked = now;
-                        }
-                    }
+            if !crate::metaped::resident(first) {
+                if can_request {
+                    crate::metaped::request(first);
+                    requested_any = true;
                 }
                 continue;
             }
-            if !crate::metaped::equip(ped, &key) {
-                waiting = true;
+            let mut put_on = false;
+            for k in &keys {
+                if crate::metaped::equip(ped, k) {
+                    put_on = true;
+                    break;
+                }
+            }
+            if put_on {
+                if let Ok(mut h) = lead.handed.lock() {
+                    h.push((p.cat, p.item, now));
+                }
+            } else {
                 if stage == 0 {
-                    person_pass_say(format_args!("{} wears: person pass: ped {ped:#x}: the game refused Vicki's {:08x}:{:08x}", lead.name, p.cat, p.item));
+                    person_pass_say(format_args!(
+                        "{} wears: person pass: ped {ped:#x}: the game refused Vicki's {:08x}:{:08x} ({} key{} tried)",
+                        lead.name, p.cat, p.item, keys.len(), if keys.len() == 1 { "" } else { "s" }
+                    ));
+                }
+            }
+        }
+        if requested_any {
+            if let Ok(mut slot) = lead.reconcile.lock() {
+                if let Some(t) = slot.as_mut() {
+                    t.asked = now;
                 }
             }
         }
         // Only then: wrong pieces of a Vicki category whose expected piece is already on beside
-        // them (`diff.remove` never holds the expected piece), and extra hair-family layers
-        // (`diff.extras`: alt/proxy hair, beard) which never replace the main hair.
-        for &(cat, item) in diff.remove.iter().chain(diff.extras.iter()) {
+        // them (`diff.remove` never holds the expected piece). Head categories are never here.
+        for &(cat, item) in &diff.remove {
             if !crate::metaped::remove_item(ped, item) && stage == 0 {
                 person_pass_say(format_args!("{} wears: person pass: ped {ped:#x}: could not take {cat:08x}:{item:08x} off", lead.name));
             }
         }
         if stage == 0 && !diff.add.is_empty() {
-            let held: Vec<Live> = live.iter().filter(|c| {
-                logic::VICKI_PERSON.iter().any(|e| e.cat == c.cat) || logic::OTHER_HAIR_CATS.contains(&c.cat)
+            // Read the ped again: the log above described the look before this pass. The fresh
+            // list is what the player actually sees after the additions and removals.
+            // 0.10.20: the game applies DirectEquipItem a moment later, so this read can still
+            // show the old pieces; the next pass sees them landed.
+            let held: Vec<Live> = crate::metaped::live(ped).unwrap_or(live).iter().filter(|c| {
+                expected.iter().any(|e| e.cat == c.cat)
             }).map(|c| (c.cat, c.item)).collect();
             person_pass_say(format_args!(
-                "{} wears: person pass: the ped now holds {} person pieces: hair {:08x}, hair colour {:08x}, brows {:08x}, lashes {:08x}",
+                "{} wears: person pass: right after asking the ped holds {} face/body person pieces (the game applies them a moment later): brows {:08x}, lashes {:08x}",
                 lead.name,
                 held.len(),
-                held.iter().find(|(c, _)| *c == 0x864b_03ae).map_or(0, |(_, i)| *i),
-                held.iter().find(|(c, _)| *c == 0x83bc_550a).map_or(0, |(_, i)| *i),
                 held.iter().find(|(c, _)| *c == 0x7c50_ad43).map_or(0, |(_, i)| *i),
                 held.iter().find(|(c, _)| *c == 0x83a6_64e7).map_or(0, |(_, i)| *i)
             ));
         }
-        person_next(lead, Some(now + std::time::Duration::from_millis(if waiting { 120 } else { 150 })), Some(1));
+        person_next(lead, Some(now + std::time::Duration::from_millis(settings::pass_retry_ms())), Some(1));
     }
 }
 
@@ -3271,35 +2889,13 @@ pub fn debug_snapshot(why: &str) {
 
 pub fn install(base: usize) -> Result<(), String> {
     BASE.store(base, Relaxed);
-    let mut patches: Vec<Patch> = vec![
+    let patches: Vec<Patch> = vec![
         hook::hook_entry(base + APPLY_OUTFIT, &APPLY_OUTFIT_PROLOGUE, outfit_entered, "dress hook")?,
         hook::hook_entry(base + BUILD_PED, &BUILD_PED_PROLOGUE, build_entered, "build hook")?,
-        // The call site is checked against the routine's address, so it is made before the
-        // entry above is written (the call's bytes do not change).
-        hook::redirect_call(base + WRAPPER_DRESS_SITE, base + APPLY_OUTFIT, dress_called, true, "repeat filter")?,
         hook::hook_entry(base + CREATE_PLAYER, &CREATE_PLAYER_PROLOGUE, create_entered, "session hook")?,
         hook::redirect_call(base + EVERY_FRAME_SITE, base + EVERY_FRAME_TARGET, tick, false, "every-frame hook")?,
     ];
-    // RESEARCH (test 6): a watch on the composer's "add a piece". Left out if the bytes differ.
-    match hook::hook_entry(base + ADD_PIECE, &ADD_PIECE_PROLOGUE, piece_added, "research: watch on add-a-piece") {
-        Ok(patch) => patches.push(patch),
-        Err(why) => say(format_args!("research: the watch on add-a-piece was not placed: {why}")),
-    }
-    // TEST 12: the finish of a state (watch, and the fix tried), and the dressing from a state.
-    match hook::hook_entry(base + FINISH_STATE, &FINISH_STATE_PROLOGUE, state_finished, "test 12: finish-a-state") {
-        Ok(patch) => patches.push(patch),
-        Err(why) => say(format_args!("test 12: the hook on finish-a-state was not placed: {why}")),
-    }
-    // TEST 13: a state put together from a base and item states (same first bytes as the finish).
-    match hook::hook_entry(base + MERGE_STATES, &FINISH_STATE_PROLOGUE, states_merged, "test 13: merge-states") {
-        Ok(patch) => patches.push(patch),
-        Err(why) => say(format_args!("test 13: the hook on merge-states was not placed: {why}")),
-    }
-    match hook::hook_entry(base + FROM_STATE, &FROM_STATE_PROLOGUE, state_put_on, "test 12: dress-from-state") {
-        Ok(patch) => patches.push(patch),
-        Err(why) => say(format_args!("test 12: the hook on dress-from-state was not placed: {why}")),
-    }
-    say(format_args!("{} hooks placed (dress, build, repeat filter, session, every frame; research: add-a-piece, the watch)", patches.len()));
+    say(format_args!("{} hooks placed (dress, build, session, every frame)", patches.len()));
     hook::write_live(&patches)?;
     Ok(())
 }
@@ -3318,6 +2914,5 @@ pub fn code_ready(base: usize) -> bool {
     check(APPLY_OUTFIT, &APPLY_OUTFIT_PROLOGUE)
         && check(BUILD_PED, &BUILD_PED_PROLOGUE)
         && check(CREATE_PLAYER, &CREATE_PLAYER_PROLOGUE)
-        && call(WRAPPER_DRESS_SITE, APPLY_OUTFIT)
         && call(EVERY_FRAME_SITE, EVERY_FRAME_TARGET)
 }

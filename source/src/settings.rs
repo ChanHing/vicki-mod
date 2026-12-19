@@ -185,19 +185,26 @@ static RESTORE: AtomicBool = AtomicBool::new(false);
 static PLACES: AtomicBool = AtomicBool::new(false);
 /// "story garments" (0.10.10: the person pass): with Vicki worn, the game's own outfits (the
 /// story's costumes, the wardrobe's, shops') are let through as they are, and the live ped's
-/// MetaPed categories are then fixed to Vicki's own face, hair and body. Off: the person pass
-/// does not run and the outfits stay as the game dressed the lead. No menu row.
+/// MetaPed categories are then fixed to Vicki's own face and body (the head is left to the
+/// game / Kerosene). Off: the person pass does not run and the outfits stay as the game
+/// dressed the lead. No menu row.
 static STORY_GARMENTS: AtomicBool = AtomicBool::new(true);
-/// 0.10.4: the state hooks (finish-a-state, merge-states, dress-from-state) stay placed either
-/// way, but with this off (the default) they do nothing: no composer lock, no traversal, no log
-/// line. On (research = on) they log what the game puts together and from which state — for
-/// debugging a wardrobe merge. `fit_states` and the "fill a state from a ped" pair are gone
-/// with the wardrobe OFF fix they served (TEST_20, never shipped on).
-static RESEARCH: AtomicBool = AtomicBool::new(false);
 /// 0.10.6 (from the beautyLu analysis: model streaming wait with a timeout): how long a lead's
 /// model, the character's model or the local player's ped may still be streaming in before the
 /// bounded wait gives up and the game's own look is left alone. 0 turns the wait off.
 static MODEL_WAIT_MS: AtomicU64 = AtomicU64::new(3000);
+/// 0.10.15: person-pass timing knobs (milliseconds). Read again every second, like the rest of
+/// the ini. Defaults are the values that had been hard-coded in `wears.rs`.
+static PASS_SETTLE_MS: AtomicU64 = AtomicU64::new(250);
+static PASS_RETRY_MS: AtomicU64 = AtomicU64::new(300);
+/// 0.10.20: how long a person piece handed to `DirectEquipItem` is left alone before the pass
+/// hands it over again. The game applies the equips asynchronously (about 25 ms a piece), so a
+/// 300 ms retry re-asked every piece before it had landed and flooded the game's queue.
+static PASS_HAND_MS: AtomicU64 = AtomicU64::new(1500);
+/// 0.10.15: read-only self-test of the person pass (no changes to the ped, so it never fights
+/// the game / Kerosene): logs a lost Vicki face anchor. `selftest_ms` is how often it runs.
+static SELFTEST: AtomicBool = AtomicBool::new(true);
+static SELFTEST_MS: AtomicU64 = AtomicU64::new(2000);
 /// Whether Lucia has ever played as another character with this settings file. Only then does
 /// the mod give her her own look back when she is herself again (`wears::Lead::worn`, "the way
 /// back"). Before alpha 1.3.1 that ran for everyone, also with nothing chosen yet: a report of
@@ -365,10 +372,26 @@ pub fn story_garments() -> bool {
     STORY_GARMENTS.load(Relaxed)
 }
 
-/// 0.10.4: whether the state hooks do anything (see [`RESEARCH`]).
-pub fn research() -> bool {
-    RESEARCH.load(Relaxed)
+/// 0.10.15: person-pass timing (see the `PASS_*` statics).
+pub fn pass_settle_ms() -> u64 {
+    PASS_SETTLE_MS.load(Relaxed)
 }
+pub fn pass_retry_ms() -> u64 {
+    PASS_RETRY_MS.load(Relaxed)
+}
+/// 0.10.20: how long a piece handed to the game is not handed again (see [`PASS_HAND_MS`]).
+pub fn pass_hand_ms() -> u64 {
+    PASS_HAND_MS.load(Relaxed)
+}
+
+/// 0.10.15: read-only self-test (see [`SELFTEST`]).
+pub fn selftest() -> bool {
+    SELFTEST.load(Relaxed)
+}
+pub fn selftest_ms() -> u64 {
+    SELFTEST_MS.load(Relaxed)
+}
+
 
 /// 0.10.6: bounded wait for a model or ped to stream in, in milliseconds (0: off).
 pub fn model_wait_ms() -> u64 {
@@ -380,7 +403,7 @@ pub fn model_wait_ms() -> u64 {
 /// Shape owns the fat/muscle/size controls); 4 = the skin module was removed (the tattoos
 /// live in the game's native layers); 5 = the bounded model wait (`model_wait_ms`) is written.
 /// Old files are rewritten once without those keys.
-const INI_VERSION: u32 = 5;
+const INI_VERSION: u32 = 9;
 
 const HEAD: &str = "\
 ; The Vicki Mod. Read again while the game runs: a saved change takes effect in about a second,
@@ -401,11 +424,20 @@ const HEAD: &str = "\
 ; lucia_moves, jason_moves: with body theirs, whose fighting moves the lead gets: own (the lead's), other (the other lead's) or theirs (the character's own); shows after a load.
 ; lucia_recent, jason_recent: the characters last picked, kept by the mod for the picker.
 ; lucia_was_swapped, jason_was_swapped: kept by the mod (yes once that lead has played as someone else: only then is their own look given back).
-; story_garments: on (default): the game's own outfits (story costumes, wardrobe, shops) are worn as they are, and Vicki's own face, hair and body are kept on the live ped; off, they stay as the game dressed the lead.
-; research: off (default), the state hooks (finish-a-state, merge-states, dress-from-state)
-;   stay placed but do nothing; on, they log what the game puts together and from which state.
+; story_garments: on (default): the game's own outfits (story costumes, wardrobe, shops) are worn as they are, while Vicki's own face and body are kept on the live ped (the whole head — hair, hair colour, hair layers, headwear — is left to the game / Kerosene). off, they stay as the game dressed the lead.
 ; model_wait_ms: 3000 (default), how long (0-10000 ms) a lead, character or player model that is
 ;   still streaming in is waited for; 0 turns the bounded wait off.
+; Person pass (Vicki's face/body kept on the game's outfits). All read again every second.
+;   The pass owns only Vicki's face and body (28 pieces). The whole head — hair, hair colour,
+;   hair strands/caps, althair/beard and headwear (hats, bandanas, ...) — is left entirely to
+;   the game / Kerosene / the player: never added, removed or replaced.
+; pass_settle_ms: 250 (default), how long the look must be quiet before the pass re-applies pieces.
+; pass_retry_ms: 300 (default), retry interval between person passes.
+; pass_hand_ms: 1500 (default), how long a person piece handed to the game is not handed
+;   again while the game applies it (it is applied asynchronously, a moment later).
+; selftest: on (default): a read-only check of the person pass logs a lost Vicki face anchor.
+;   It never changes the ped, so it cannot fight the game or Kerosene. selftest_ms: 2000
+;   (default), how often (ms) it runs.
 ";
 
 pub fn file() -> Option<PathBuf> {
@@ -415,7 +447,7 @@ pub fn file() -> Option<PathBuf> {
 fn text_now() -> String {
     let head: String = HEAD.lines().map(|l| format!("{l}\r\n")).collect();
     format!(
-        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nresearch = {}\r\nmodel_wait_ms = {}\r\nini_version = {}\r\n",
+        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nmodel_wait_ms = {}\r\npass_settle_ms = {}\r\npass_retry_ms = {}\r\npass_hand_ms = {}\r\nselftest = {}\r\nselftest_ms = {}\r\nini_version = {}\r\n",
         if restore() { "off" } else { "on" },
         menu_key_name(),
         character(0).id,
@@ -435,15 +467,19 @@ fn text_now() -> String {
         recent_text(0),
         recent_text(1),
         if story_garments() { "on" } else { "off" },
-        if research() { "on" } else { "off" },
         model_wait_ms(),
+        pass_settle_ms(),
+        pass_retry_ms(),
+        pass_hand_ms(),
+        if selftest() { "on" } else { "off" },
+        selftest_ms(),
         INI_VERSION,
     )
 }
 
 pub(crate) fn summary() -> String {
     format!(
-        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, research {}, model wait {} ms, menu key {}",
+        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, model wait {} ms, settle {} ms, retry {} ms, hand {} ms, selftest {} ({} ms), menu key {}",
         if restore() { "OFF" } else { "ON" },
         character(0).name,
         look(0),
@@ -453,8 +489,12 @@ pub(crate) fn summary() -> String {
         wardrobe(1),
         if swap_places() { "ON" } else { "OFF" },
         if story_garments() { "ON" } else { "OFF" },
-        if research() { "ON" } else { "OFF" },
         model_wait_ms(),
+        pass_settle_ms(),
+        pass_retry_ms(),
+        pass_hand_ms(),
+        if selftest() { "ON" } else { "OFF" },
+        selftest_ms(),
         menu_key_name()
     )
 }
@@ -503,10 +543,30 @@ pub fn reload() -> Option<String> {
             ),
             "swap_places" => PLACES.store(matches!(v.as_str(), "on" | "1"), Relaxed),
             "story_garments" => STORY_GARMENTS.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
-            "research" => RESEARCH.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
             "model_wait_ms" => {
                 if let Ok(ms) = v.parse::<u64>() {
                     MODEL_WAIT_MS.store(ms.min(10_000), Relaxed);
+                }
+            }
+            "pass_settle_ms" => {
+                if let Ok(ms) = v.parse::<u64>() {
+                    PASS_SETTLE_MS.store(ms.min(5000), Relaxed);
+                }
+            }
+            "pass_retry_ms" => {
+                if let Ok(ms) = v.parse::<u64>() {
+                    PASS_RETRY_MS.store(ms.clamp(50, 5000), Relaxed);
+                }
+            }
+            "pass_hand_ms" => {
+                if let Ok(ms) = v.parse::<u64>() {
+                    PASS_HAND_MS.store(ms.min(10_000), Relaxed);
+                }
+            }
+            "selftest" => SELFTEST.store(matches!(v.as_str(), "on" | "1" | "yes"), Relaxed),
+            "selftest_ms" => {
+                if let Ok(ms) = v.parse::<u64>() {
+                    SELFTEST_MS.store(ms.clamp(250, 60_000), Relaxed);
                 }
             }
             "menu_key" => {

@@ -275,6 +275,10 @@ pub struct Lead {
     handed: Mutex<Vec<(u32, u32, std::time::Instant)>>,
     /// The pending person pass (see [`Reconcile`]): at most one per lead.
     reconcile: Mutex<Option<Reconcile>>,
+    /// 0.10.25: the last self-heal pass (ped, when): the queue-empty path queues a pass for a
+    /// ped that lost Vicki's face only once per 5 s per ped, so a look the game keeps re-applying
+    /// is never fought pass against pass.
+    self_heal: Mutex<Option<(u64, std::time::Instant)>>,
     /// 0.10.6: the redirect rule generation. Bumped whenever the target changes, a session
     /// starts or the redirect is revoked; a pending wait carries the generation it was made
     /// under, so it can never dress a rule that was revoked since ("revocable redirect").
@@ -321,6 +325,7 @@ impl Lead {
             last_selftest: Mutex::new(None),
             handed: Mutex::new(Vec::new()),
             reconcile: Mutex::new(None),
+            self_heal: Mutex::new(None),
             rule: AtomicU64::new(1),
             has_wait: AtomicBool::new(false),
             wait: Mutex::new(None),
@@ -1810,6 +1815,9 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
         if let Ok(mut slot) = lead.reconcile.lock() {
             *slot = None;
         }
+        if let Ok(mut h) = lead.self_heal.lock() {
+            *h = None;
+        }
         // Asked for at once, and again when the lead's ped is built (`files_this_session`):
         // the game puts the save's outfit together from what is loaded by then.
         if lead.wearing() {
@@ -2138,6 +2146,49 @@ fn person_tick() {
         // 0.10.15: read-only self-test of the person pass. Never touches the ped.
         let selftest_snapshot = lead.person.lock().ok().and_then(|p| p.clone());
         person_selftest(lead, now, &live_now, selftest_snapshot.as_ref());
+        // 0.10.25: self-heal. The pass otherwise only runs on a queued dress event; a whole
+        // look that reaches the live MetaPed list without the dress hook (a script native,
+        // Kerosene rebuilding the look) leaves the ped's face as another character's with
+        // nothing queued. When the queue is empty, the ped the mod follows is missing Vicki's
+        // face anchors and its look has been quiet for `pass_settle_ms`, queue a pass for it.
+        // The stale player-ped pointer of the game (`local_player`) is healed the same way:
+        // a ped of the lead's model that lost its face gets Vicki's face back either way.
+        if lead.reconcile.lock().map(|t| t.is_none()).unwrap_or(false) {
+            if let Some((ped, _live, pairs)) = &live_now {
+                if !logic::is_vicki_face(pairs) {
+                    let quiet = lead.last_change.lock().ok().and_then(|at| *at).map_or(true, |at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(settings::pass_settle_ms()));
+                    let due = match lead.self_heal.lock() {
+                        Ok(h) => match h.as_ref() {
+                            Some((p, when)) => *p != *ped || now.saturating_duration_since(*when) >= std::time::Duration::from_secs(5),
+                            None => true,
+                        },
+                        Err(_) => false,
+                    };
+                    if quiet && due {
+                        if let Ok(mut h) = lead.self_heal.lock() {
+                            *h = Some((*ped, now));
+                        }
+                        if let Ok(mut slot) = lead.reconcile.lock() {
+                            *slot = Some(Reconcile {
+                                ped: *ped,
+                                id: 0,
+                                filed: 0,
+                                kind: 0,
+                                started: now,
+                                next: now + std::time::Duration::from_millis(100),
+                                stage: 0,
+                                tries: 0,
+                                asked: now.checked_sub(std::time::Duration::from_millis(500)).unwrap_or(now),
+                            });
+                        }
+                        person_pass_say(format_args!(
+                            "{} wears: person pass: self-heal queued for ped {ped:#x} (Vicki's face is off it)",
+                            lead.name
+                        ));
+                    }
+                }
+            }
+        }
         // The queued pass, if due.
         let due = {
             let Ok(mut slot) = lead.reconcile.lock() else { continue };
@@ -2190,9 +2241,14 @@ fn person_tick() {
         let expected: Vec<PersonPiece> = expected.into_iter().filter(|p| !logic::is_hair_cat(p.cat)).collect();
         let diff = logic::person_diff(&pairs, &expected);
         if diff.is_empty() {
+            let what = if id == 0 {
+                "self-heal".to_string()
+            } else {
+                format!("outfit id {id:#010x} filed {filed:#010x} kind {kind}")
+            };
             if stage > 0 {
                 person_pass_say(format_args!(
-                    "{} wears: person pass: ped {ped:#x} outfit id {id:#010x} filed {filed:#010x} kind {kind}: done after {:.0} ms ({} tries): {} live pieces hold Vicki's person pieces",
+                    "{} wears: person pass: ped {ped:#x} {what}: done after {:.0} ms ({} tries): {} live pieces hold Vicki's person pieces",
                     lead.name,
                     now.saturating_duration_since(started).as_secs_f32() * 1000.0,
                     tries,
@@ -2200,7 +2256,7 @@ fn person_tick() {
                 ));
             } else {
                 person_pass_say(format_args!(
-                    "{} wears: person pass: ped {ped:#x} outfit id {id:#010x} filed {filed:#010x} kind {kind}: {} live pieces already hold Vicki's person pieces ({})",
+                    "{} wears: person pass: ped {ped:#x} {what}: {} live pieces already hold Vicki's person pieces ({})",
                     lead.name,
                     live.len(),
                     if snapshot.is_some() { "captured snapshot" } else { "base skin" }
@@ -2224,8 +2280,13 @@ fn person_tick() {
             continue;
         }
         if stage == 0 {
+            let what = if id == 0 {
+                "self-heal".to_string()
+            } else {
+                format!("outfit id {id:#010x} filed {filed:#010x} kind {kind}")
+            };
             person_pass_say(format_args!(
-                "{} wears: person pass: ped {ped:#x} outfit id {id:#010x} filed {filed:#010x} kind {kind} ({} live pieces, {}/{} captured): remove [{}]; add [{}]",
+                "{} wears: person pass: ped {ped:#x} {what} ({} live pieces, {}/{} captured): remove [{}]; add [{}]",
                 lead.name,
                 live.len(),
                 snapshot.as_ref().map_or(0, |k| k.len()),

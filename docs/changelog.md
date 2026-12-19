@@ -3,6 +3,29 @@
 Historical notes for the build. The current version is described in the
 [README](../README.md).
 
+## 0.10.25
+
+Self-heal for a lost Vicki face (found in the 0.10.24 log, 21:34 onward):
+
+- The person pass only ran on a queued dress event. A whole look that reaches the live
+  MetaPed list without the game's dress hook (a script native, a Kerosene rebuild) left
+  the ped's face as another character's with nothing queued — the pass detected the change
+  ("live pieces changed") but only logged it. The player's face then stayed wrong until
+  the game next dressed that ped.
+- The game's cached local-player pointer (`local_player`) went stale after the game
+  replaced the player ped: it kept reading an abandoned ped (`0x100030000`, 41 pieces,
+  another character's look) for ~3.5 h, so the read-only self-test reported "Vicki face
+  anchors missing" 767 times on a ped nobody was dressing any more.
+- 0.10.25: when the person-pass queue is empty, the ped the mod follows is missing Vicki's
+  face anchors and its look has been quiet for `pass_settle_ms`, a pass is queued for that
+  ped (a "self-heal", at most once per 5 s per ped). It heals both cases: the player's face
+  after a hook-less whole-look rebuild, and the abandoned ped a stale pointer names (a ped
+  of the lead's model wears Vicki's face either way, which also quiets the self-test).
+- Log lines for a self-heal pass read "self-heal" instead of "outfit id 0".
+
+Everything else is 0.10.24: four hooks only, head and dress calls untouched, the pass writes
+only Vicki's 28 face/body pieces. 10 host tests, `cargo check` clean.
+
 ## 0.10.24
 
 Sweep of old instrumentation and leftover interception:

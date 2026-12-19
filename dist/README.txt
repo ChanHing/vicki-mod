@@ -1,4 +1,4 @@
-Vicki Mod 0.10.24 (alpha 5.1 + optimizations)
+Vicki Mod 0.10.25 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -236,6 +236,7 @@ the vicki-mod-opt project.
 0.10.7 (mask fix): a game/Kerosene-wardrobe outfit that already carries Vicki's own base body (e.g. a mask added to her look) is merged even with one or two garments and no full-body piece, so the mask and its other pieces show; the 3-garment minimum only applies to outfits built on Lucia's own body.
 0.10.8 (install hardening): hook placement is all-or-nothing: if one patch fails part-way, the hooks already written are rolled back newest-first and read back against stock before the game's threads resume, so a failed install leaves the game unchanged (the log says "rolled back and verified", or "ROLLBACK FAILED ... restart the game" if a restore itself failed); no menu or every-frame work starts after a refused install.
 0.10.9 (refactor, no behaviour change): the story-outfit merge rules (sort_story, full_body, has_vicki_body, carries_vicki_body, story_gate, compose_story) moved to the new vicki-logic crate (source/logic), unit-tested on the host with `cargo test -p vicki-logic` (11 tests covering the 0.10.2 nails, 0.10.5 three-garment refusal and 0.10.7 Vicki-body merge); the DLL calls the same rules and its behaviour, logs and exports are unchanged. The two piece lists now live in source/logic/data/.
+0.10.25 (self-heal for a lost face): when the person-pass queue is empty and the ped the mod follows is missing Vicki face anchors after a quiet look, a pass is queued for it (at most once per 5 s per ped) - heals a face broken by a whole look that bypassed the dress hook, and the abandoned ped a stale local-player pointer names.
 0.10.24 (old instrumentation swept): dress-wrapper pre-hook, research add-a-piece/finish/merge/from-state hooks, watch caller log, insist counter and research ini key removed (ini_version 9). Only 4 hooks: dress entry, build entry, session start, every-frame; no dress call intercepted or pre-logged.
 0.10.23 (no dress interception): removed the repeated-request de-dupe in the dress hook (plus WEARS_LAST/WEARS_SKIPPED/WEARS_RUN state): every dress call from the game or Kerosene now reaches the game untouched. Head stays fully left to Kerosene/game.
 0.10.22 (head fully surrendered): all head handling removed from the mod — no hair guard, no hair/colour fill, no hair layer stripping, no headwear/bandana lists, no last-head state. Kerosene/game own the whole head; the person pass keeps only Vicki's face and body (28 pieces). kind-1 choices outside those categories are dropped; selftest only reports lost face anchors. 10 host tests.

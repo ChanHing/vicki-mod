@@ -54,7 +54,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.24 (old instrumentation removed: no research hooks, no add-a-piece/research watch, no insist counter, no dress-wrapper pre-hook — the mod hooks only the game's dress entry, build entry, session start and every-frame tick, and never intercepts or logs a dress call from the side. Person pass keeps Vicki's face and body, 28 pieces; head and dress calls untouched)";
+const VERSION: &str = "Vicki Mod 0.10.25 (self-heal: when the person-pass queue is empty and the ped the mod follows has lost Vicki face anchors, a pass is queued for it after the look has been quiet - a whole look that reaches the live MetaPed list without the games dress hook no longer leaves the face broken, and a stale local-player pointer heals the ped it points at. Head stays with the game / Kerosene; the pass writes only Vicki 28 face/body pieces)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;

@@ -54,7 +54,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.26 (a person piece the game will not take onto a ped - DirectEquipItem succeeds but the piece never shows on that peds live list, seen for the lipstick on stand-in and rapidly re-dressed peds - is left off that ped after three failed attempts for 30 s, so the pass converges instead of re-queueing it on every pass and giving up after 25 s)";
+const VERSION: &str = "Vicki Mod 0.10.27 (the self-heal and the self-test only ever look at a ped of the leads own model: when the player is Jason the game-local player pointer names his ped, which the fallback used to feed them - that put Vicki face and body pieces onto Jason and flickered him. Now another character ped is never touched)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;

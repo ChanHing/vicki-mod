@@ -3,6 +3,24 @@
 Historical notes for the build. The current version is described in the
 [README](../README.md).
 
+## 0.10.27
+
+The mod no longer touches Jason (found in the 0.10.26 log, 03:34 onward):
+
+- The 0.10.25 self-heal read the ped through `player_ped().or_else(local_player)`:
+  the fallback accepts ANY ped when the local player is another character. With the
+  player switched to Jason, `local_player` names Jason's ped, the self-heal saw
+  "Vicki's face is off it" and queued a pass that put Vicki's 28 face/body pieces
+  onto Jason's ped - the game re-dressed him, the pass re-applied: the constant
+  flicker and the broken model the user reported.
+- 0.10.27: the self-heal (and the read-only self-test) only ever look at a ped of
+  the lead's own model (`player_ped()` alone, no fallback). A ped of another
+  character is never touched; the abandoned-ped case the self-heal was also meant
+  for is a ped of the lead's model and is still healed.
+
+Everything else is 0.10.26 (refused pieces) / 0.10.25 (self-heal) / 0.10.24
+(four hooks, head and dress calls untouched). 10 host tests, `cargo check` clean.
+
 ## 0.10.26
 
 Lipstick on peds the game will not dress (found in the 0.10.24/0.10.25 logs):

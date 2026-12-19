@@ -2167,8 +2167,16 @@ fn person_tick() {
             }
         }
         // 0.10.15: read-only self-test of the person pass. Never touches the ped.
+        // 0.10.27: only a ped of this lead's own model (see the self-heal above): a ped
+        // of another character (the player as Jason) is not the pass's business.
         let selftest_snapshot = lead.person.lock().ok().and_then(|p| p.clone());
-        person_selftest(lead, now, &live_now, selftest_snapshot.as_ref());
+        let selftest_ped = lead.player_ped().and_then(|ped| {
+            crate::metaped::live(ped).map(|live| {
+                let pairs: Vec<Live> = live.iter().map(|c| (c.cat, c.item)).collect();
+                (ped, live, pairs)
+            })
+        });
+        person_selftest(lead, now, &selftest_ped, selftest_snapshot.as_ref());
         // 0.10.25: self-heal. The pass otherwise only runs on a queued dress event; a whole
         // look that reaches the live MetaPed list without the dress hook (a script native,
         // Kerosene rebuilding the look) leaves the ped's face as another character's with
@@ -2177,23 +2185,31 @@ fn person_tick() {
         // The stale player-ped pointer of the game (`local_player`) is healed the same way:
         // a ped of the lead's model that lost its face gets Vicki's face back either way.
         if lead.reconcile.lock().map(|t| t.is_none()).unwrap_or(false) {
-            if let Some((ped, _live, pairs)) = &live_now {
-                if !logic::is_vicki_face(pairs) {
+            // 0.10.27: only a ped that is actually of this lead's model (the local player
+            // as Lucia/Vicki, or an abandoned ped of her model). Never another character's
+            // ped: when the player is Jason, `local_player` names his ped and the fallback
+            // used to feed it here, which put Vicki's face onto Jason (the flicker and the
+            // broken model the user saw when switching to him).
+            if let Some(ped) = lead.player_ped() {
+                if let Some(live) = crate::metaped::live(ped) {
+                let pairs: Vec<Live> = live.iter().map(|c| (c.cat, c.item)).collect();
+                if !logic::is_vicki_face(&pairs) {
                     let quiet = lead.last_change.lock().ok().and_then(|at| *at).map_or(true, |at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(settings::pass_settle_ms()));
                     let due = match lead.self_heal.lock() {
                         Ok(h) => match h.as_ref() {
-                            Some((p, when)) => *p != *ped || now.saturating_duration_since(*when) >= std::time::Duration::from_secs(5),
+                            Some((p, when)) => *p != ped || now.saturating_duration_since(*when) >= std::time::Duration::from_secs(5),
                             None => true,
                         },
                         Err(_) => false,
                     };
                     if quiet && due {
                         if let Ok(mut h) = lead.self_heal.lock() {
-                            *h = Some((*ped, now));
+                            *h = Some((ped, now));
                         }
+                        let queued_ped = ped;
                         if let Ok(mut slot) = lead.reconcile.lock() {
                             *slot = Some(Reconcile {
-                                ped: *ped,
+                                ped,
                                 id: 0,
                                 filed: 0,
                                 kind: 0,
@@ -2205,10 +2221,11 @@ fn person_tick() {
                             });
                         }
                         person_pass_say(format_args!(
-                            "{} wears: person pass: self-heal queued for ped {ped:#x} (Vicki's face is off it)",
+                            "{} wears: person pass: self-heal queued for ped {queued_ped:#x} (Vicki's face is off it)",
                             lead.name
                         ));
                     }
+                }
                 }
             }
         }

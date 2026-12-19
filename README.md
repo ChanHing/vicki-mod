@@ -4,12 +4,20 @@ Optimization build of [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory
 based on upstream **Alpha 5.1**, following the engineering practices of
 [larpcity/larp](https://github.com/larpcity/larp).
 
-## Latest version: 0.10.10
+## Latest version: 0.10.11
 
-Release file: `VickyMod-0.10.10-windows.zip` — `for-Darner/vicki-mod.dll`,
+Release file: `VickyMod-0.10.11-windows.zip` — `for-Darner/vicki-mod.dll`,
 `for-CNF/winmm.dll`, `Install for VODKA.cmd`, `README.txt`, `README-zh.txt`.
 
-0.10.10 replaces the offline story-outfit composition with a Kerosene-style
+0.10.11 is a compatibility release: verified against **VODKA 0.8.1** and
+**Kerosene 0.13.5** (both current; both run GTA VI 1.0.2.1, the game executable
+this mod hooks, so the MetaPed addresses hold). With Kerosene 0.13.x a clothes
+change rebuilds the whole look through the game's own outfit builder; the person
+pass waits for the piece burst to settle and re-applies Vicki's person pieces.
+Kerosene 0.13.1+'s Wear Their Look now keeps a look's face and body and is safe
+to use with this mod; Model Changer still is not.
+
+0.10.10 replaced the offline story-outfit composition with a Kerosene-style
 **live MetaPed person pass**: the game's own outfits (story costumes, the
 wardrobe, shops, Kerosene) are let through as they are, and the live ped's
 person categories (body, head, face, hair, brows, lashes, hair colour, …) are
@@ -64,7 +72,7 @@ needed. It runs alongside Kerosene.
 
 ## Documentation
 
-- [docs/changelog.md](docs/changelog.md) — release history (0.9.x – 0.10.10) and removed features
+- [docs/changelog.md](docs/changelog.md) — release history (0.9.x – 0.10.11) and removed features
 - [docs/story-dresses-and-wardrobe.md](docs/story-dresses-and-wardrobe.md) — the three-state wardrobe, why `Auto` is the default, the chapter-1 yacht bug, how `story_merge` prevents a repeat, and what to check in the log
 - [docs/body-shape-research.md](docs/body-shape-research.md) — Kerosene body-control mechanism, why shape is safe for cutscenes, the port plan, risks and credits
 - [docs/skin-routes.md](docs/skin-routes.md) — historical: the two tattoo-removal routes that are gone now

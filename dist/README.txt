@@ -1,4 +1,4 @@
-Vicki Mod 0.10.10 (alpha 5.1 + optimizations)
+Vicki Mod 0.10.11 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -21,8 +21,11 @@ Based on the upstream Alpha 5.1, with optimizations on top:
           merged onto Vicki's base skin (Vicki's face, body, freckles, skin
           layers and hair stay).
         - Body shape, height and muscle stay with Kerosene's Body Shape. Do NOT
-          pick Vicki in Kerosene's Wear Their Look or Model Changer while using
-          this mod (both would fight over Lucia's look).
+          pick Vicki in Kerosene's Model Changer while using this mod (a model
+          change replaces the body Vicki's look is built on). Kerosene 0.13.1+'s
+          Wear Their Look keeps a look's face and body, and this mod's person
+          pass puts Vicki's own face, hair and body back on the ped, so it is
+          safe to use.
 
   Pre-load (performance)
       Alpha 5.1 loaded a look's files from disk on every outfit switch (in the
@@ -151,7 +154,17 @@ VODKA (vodka.exe + launcher):
      the mods folder (beside the DLL).
   Quick install: drag your VODKA folder (the one with vodka.exe) onto
   Install for VODKA.cmd in this package; or follow the steps above by hand.
-  Coexists with Kerosene: both can be installed together.
+  Coexists with Kerosene: both can be installed together. With Kerosene
+  0.13.x (ViceHook 0.13.0+), a clothes change rebuilds the whole look through
+  the game's own outfit builder; the person pass waits for the piece burst to
+  settle and then puts Vicki's person pieces back, so the two mods no longer
+  fight.
+
+  VODKA 0.8.x: the launcher no longer loads proxy DLLs sitting beside
+  vodka.exe (0.8.1 fixed the launcher startup crash on them); keep this mod
+  in the mods folder, as the install script does. The game build this mod
+  hooks is still GTA VI 1.0.2.1, which VODKA 0.8.x and Kerosene 0.13.x both
+  target.
   Auto log summary (NEW in 0.10.1): extract-log.bat/ps1 now ends with an == auto summary ==
       section that says whether the hooks were placed, the transparency check, whether the
       wardrobe merge triggered, and a PASS/FAIL/WARN verdict, so a report can be judged before
@@ -223,4 +236,5 @@ the vicki-mod-opt project.
 0.10.7 (mask fix): a game/Kerosene-wardrobe outfit that already carries Vicki's own base body (e.g. a mask added to her look) is merged even with one or two garments and no full-body piece, so the mask and its other pieces show; the 3-garment minimum only applies to outfits built on Lucia's own body.
 0.10.8 (install hardening): hook placement is all-or-nothing: if one patch fails part-way, the hooks already written are rolled back newest-first and read back against stock before the game's threads resume, so a failed install leaves the game unchanged (the log says "rolled back and verified", or "ROLLBACK FAILED ... restart the game" if a restore itself failed); no menu or every-frame work starts after a refused install.
 0.10.9 (refactor, no behaviour change): the story-outfit merge rules (sort_story, full_body, has_vicki_body, carries_vicki_body, story_gate, compose_story) moved to the new vicki-logic crate (source/logic), unit-tested on the host with `cargo test -p vicki-logic` (11 tests covering the 0.10.2 nails, 0.10.5 three-garment refusal and 0.10.7 Vicki-body merge); the DLL calls the same rules and its behaviour, logs and exports are unchanged. The two piece lists now live in source/logic/data/.
+0.10.11 (compatibility): verified against VODKA 0.8.1 and Kerosene 0.13.5 (both current, both on GTA VI 1.0.2.1 — the game executable this mod hooks is unchanged, so the MetaPed addresses hold). Notes: with Kerosene 0.13.x, a clothes change rebuilds the whole look through the game's own outfit builder; the person pass waits for the piece burst to settle (350 ms of quiet) and then re-applies Vicki's person pieces, so the two mods no longer fight. Kerosene 0.13.1+'s Wear Their Look keeps a look's face and body and is now safe to use (the person pass puts Vicki's own face, hair and body back); Model Changer still is not (a model change replaces the body the look is built on). VODKA 0.8.x's launcher ignores proxy DLLs beside vodka.exe; the mod stays in the mods folder.
 0.10.10 (new direction, Kerosene-style): the offline story-outfit composition is retired. The game's own outfits (story costumes, the wardrobe, shops, Kerosene) now pass through as they are, and the every-frame person pass fixes Vicki's person categories on the live ped instead: her 30 person categories (body, head, face, hair, brows, lashes, hair colour, ...) captured from her live ped, one piece per category; wrong pieces are taken off (RemoveMetaPedItem) and missing ones put on (BuildItemKey + DirectEquipItem), additions before removals so hair is never left off; extra hair layers (alt/proxy hair, beards) are taken off only. Single pieces the player chooses (barber hairstyles, hair colours, makeup) are kept instead of being reverted. The pure rules live in vicki-logic (11 host tests). The old merge code, the whitelists and the two piece lists are gone.

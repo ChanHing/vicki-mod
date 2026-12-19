@@ -3,6 +3,27 @@
 Historical notes for the build. The current version is described in the
 [README](../README.md).
 
+## 0.10.11
+
+Compatibility release, no code change to the person pass itself:
+
+- Verified against **VODKA 0.8.1** and **Kerosene 0.13.5** (both current, both on
+  GTA VI 1.0.2.1 — the game executable this mod hooks is unchanged, so every
+  MetaPed address and offset holds: ECS `+0x9c`, MetaPed count `+0x160`,
+  `BuildItemKey` 0x01A67930, `DirectEquipItem` 0x019E4E60, `RemoveMetaPedItem`
+  0x019E50C0, the component layout and the key format).
+- Kerosene 0.13.x rebuilds a whole look through the game's own outfit builder
+  (`_REQUEST_OUTFIT_COLLECTION`) when clothes change; the person pass already
+  waits for the piece burst to settle (350 ms of quiet) and then re-applies
+  Vicki's person pieces, so the two mods no longer fight over the ped.
+- Kerosene 0.13.1+'s Wear Their Look keeps a look's face and body and is now
+  safe to use with this mod (the person pass puts Vicki's own face, hair and
+  body back on the ped); Model Changer still is not — a model change replaces
+  the body the look is built on.
+- VODKA 0.8.x's launcher loads DLLs only from System32 (0.8.1 fixed the
+  launcher startup crash on proxy DLLs beside vodka.exe); the mod stays in the
+  mods folder, as `Install for VODKA.cmd` does.
+
 ## 0.10.10
 
 The old direction — composing a "made look" offline (Vicki's base32 + the

@@ -1,4 +1,4 @@
-Vicki Mod 0.10.10 使用说明（中文）
+Vicki Mod 0.10.11 使用说明（中文）
 ================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，
@@ -204,3 +204,4 @@ Sweet-Victory/vicki-mod（Alpha 5.1），含来自 Darner 的移植代码
 0.10.8（安装加固）：钩子安装改为“全有或全无”。任何一个补丁中途失败，会把已写入的钩子按逆序写回并在游戏线程恢复前逐字节核对，因此安装失败不会留下半套钩子，游戏保持原样；日志会写明“已回滚并核对”，若回滚本身失败则明确提示“ROLLBACK FAILED … 重启游戏”。安装被拒绝后不会启动菜单（F5）和每帧逻辑。
 0.10.9（重构，无行为变化）：剧情服装合并的纯规则（sort_story、full_body、has_vicki_body、carries_vicki_body、story_gate、compose_story）移入新 crate vicki-logic（source/logic），可在本机直接 `cargo test -p vicki-logic` 跑 11 个单元测试，固定 0.10.2 的额外部件保留、0.10.5 的三件门槛拒绝与 0.10.7 的 Vicki 身体例外；DLL 调用同一套规则，行为、日志与导出表均不变。两份清单移至 source/logic/data/。
 0.10.10（新方向，Kerosene 式）：离线合成剧情服装的旧路线整体退役。游戏的服装（剧情服装、衣柜、商店、Kerosene）原样放行，由每帧的“人物修正”在活体 ped 上修好 Vicki 的人物类别：从她活体 ped 捕获的 30 个人物类别（身体、头部、面部、头发、眉毛、睫毛、发色……），每类一件；错件用游戏的 RemoveMetaPedItem 脱下，缺件用 BuildItemKey + DirectEquipItem 穿上，先加后删，头发永远不会掉光；alt/proxy 头发与胡须等额外发层只脱不补。玩家选的单件（理发发型、发色、妆容）会被保留而不再被回滚。纯规则在 vicki-logic（11 个主机测试）。旧合并代码、白名单与两份清单已删除。
+0.10.11（兼容性更新）：已验证 VODKA 0.8.1 与 Kerosene 0.13.5（两者均为当前版本，均运行 GTA VI 1.0.2.1——本 mod 挂钩的游戏可执行文件未变，MetaPed 地址全部有效）。说明：Kerosene 0.13.x 换装时会通过游戏自身的服装构建器重建整个 look；人物修正会等逐件应用安静 350ms 后再补回 Vicki 的人物件，两 mod 不再打架。Kerosene 0.13.1+ 的 Wear Their Look 会保留 look 的脸与身体，现在可与本 mod 同用（人物修正会把 Vicki 的脸、发、身体补回）；Model Changer 仍不建议（换模型会替换 look 所基于的身体）。VODKA 0.8.x 的启动器不再加载 vodka.exe 旁的代理 DLL（0.8.1 修复了启动崩溃）；mod 保持在 mods 文件夹内。

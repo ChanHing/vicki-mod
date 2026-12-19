@@ -1,6 +1,6 @@
 [package]
 name = "vicki-logic"
-version = "0.10.10"
+version = "0.10.11"
 edition = "2021"
 description = "Pure outfit-merge decisions of the Vicki Mod (no Windows API; unit-tested on the host)"
 license = "GPL-3.0-or-later"

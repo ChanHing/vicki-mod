@@ -54,7 +54,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.10 (Kerosene-style live MetaPed person pass: the game's own outfits pass through, Vicki's person categories are fixed on the live ped; single pieces the player chooses such as hairstyles/hair colours are kept; pieces are added before the old ones are taken off, so hair is never left off)";
+const VERSION: &str = "Vicki Mod 0.10.11 (Kerosene-style live MetaPed person pass; compatibility release for VODKA 0.8.1 and Kerosene 0.13.5 — both run GTA VI 1.0.2.1, the game executable this mod hooks, so the MetaPed addresses hold)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;

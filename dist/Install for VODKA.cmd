@@ -38,8 +38,9 @@ echo.
 echo Installed:  %MODS%\%MOD%
 echo.
 echo Start VODKA as usual (enable vicki-mod.dll on its Mods page if asked) and press F5 in the game.
-echo Kerosene can stay installed: use Kerosene's Wardrobe / Body Shape as usual; do NOT pick Vicki
-echo in Kerosene's Wear Their Look or Model Changer while using this mod.
+echo Kerosene can stay installed: use Kerosene's Wardrobe / Body Shape as usual.
+echo Kerosene 0.13.1+'s Wear Their Look is safe now (this mod puts Vicki's face,
+echo hair and body back); do NOT pick Vicki in Kerosene's Model Changer.
 echo.
 pause
 exit /b 0

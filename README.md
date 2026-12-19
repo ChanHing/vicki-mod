@@ -4,9 +4,9 @@ Optimization build of [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory
 based on upstream **Alpha 5.1**, following the engineering practices of
 [larpcity/larp](https://github.com/larpcity/larp).
 
-## Latest version: 0.10.25
+## Latest version: 0.10.26
 
-Release file: `VickyMod-0.10.25-windows.zip` — `for-Darner/vicki-mod.dll`,
+Release file: `VickyMod-0.10.26-windows.zip` — `for-Darner/vicki-mod.dll`,
 `for-CNF/winmm.dll`, `Install for VODKA.cmd`, `README.txt`, `README-zh.txt`.
 
 0.10.11 is a compatibility release: verified against **VODKA 0.8.1** and
@@ -47,7 +47,13 @@ still applying it, so the outfit queue is not flooded.
 0.10.21 replaced the old "expected hair" machinery with a structural hair
 guard; its log then showed that Kerosene's bandana/headwear script removes the
 main hair on the live look and that any head ownership still fights it.
-0.10.25 adds a **self-heal**: the person pass only ever ran on a queued dress event, so a
+0.10.26 stops the re-queue loop for a person piece the game will not take onto a ped
+(the lipstick on stand-in and rapidly re-dressed peds): a piece still missing three seconds
+after a pass added it counts as refused; after three refusals it is left off that ped for
+30 s, so the pass converges instead of giving up after 25 s and restarting on the next
+outfit event.
+
+0.10.25 added a **self-heal**: the person pass only ever ran on a queued dress event, so a
 whole look that reaches the live MetaPed list without the dress hook (a script native, a
 Kerosene rebuild) left the ped's face broken with nothing queued, and the game's cached
 local-player pointer can go stale after the player ped is replaced (the self-test then
@@ -124,7 +130,7 @@ needed. It runs alongside Kerosene.
 
 ## Documentation
 
-- [docs/changelog.md](docs/changelog.md) — release history (0.9.x – 0.10.25) and removed features
+- [docs/changelog.md](docs/changelog.md) — release history (0.9.x – 0.10.26) and removed features
 - [docs/story-dresses-and-wardrobe.md](docs/story-dresses-and-wardrobe.md) — the three-state wardrobe, why `Auto` is the default, the chapter-1 yacht bug, how `story_merge` prevents a repeat, and what to check in the log
 - [docs/body-shape-research.md](docs/body-shape-research.md) — Kerosene body-control mechanism, why shape is safe for cutscenes, the port plan, risks and credits
 - [docs/skin-routes.md](docs/skin-routes.md) — historical: the two tattoo-removal routes that are gone now

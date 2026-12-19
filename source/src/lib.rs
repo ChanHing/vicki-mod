@@ -54,7 +54,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.25 (self-heal: when the person-pass queue is empty and the ped the mod follows has lost Vicki face anchors, a pass is queued for it after the look has been quiet - a whole look that reaches the live MetaPed list without the games dress hook no longer leaves the face broken, and a stale local-player pointer heals the ped it points at. Head stays with the game / Kerosene; the pass writes only Vicki 28 face/body pieces)";
+const VERSION: &str = "Vicki Mod 0.10.26 (a person piece the game will not take onto a ped - DirectEquipItem succeeds but the piece never shows on that peds live list, seen for the lipstick on stand-in and rapidly re-dressed peds - is left off that ped after three failed attempts for 30 s, so the pass converges instead of re-queueing it on every pass and giving up after 25 s)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;

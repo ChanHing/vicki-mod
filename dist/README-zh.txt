@@ -1,4 +1,4 @@
-Vicki Mod 0.10.25 使用说明（中文）
+Vicki Mod 0.10.26 使用说明（中文）
 ================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，
@@ -204,6 +204,7 @@ Sweet-Victory/vicki-mod（Alpha 5.1），含来自 Darner 的移植代码
 0.10.8（安装加固）：钩子安装改为“全有或全无”。任何一个补丁中途失败，会把已写入的钩子按逆序写回并在游戏线程恢复前逐字节核对，因此安装失败不会留下半套钩子，游戏保持原样；日志会写明“已回滚并核对”，若回滚本身失败则明确提示“ROLLBACK FAILED … 重启游戏”。安装被拒绝后不会启动菜单（F5）和每帧逻辑。
 0.10.9（重构，无行为变化）：剧情服装合并的纯规则（sort_story、full_body、has_vicki_body、carries_vicki_body、story_gate、compose_story）移入新 crate vicki-logic（source/logic），可在本机直接 `cargo test -p vicki-logic` 跑 11 个单元测试，固定 0.10.2 的额外部件保留、0.10.5 的三件门槛拒绝与 0.10.7 的 Vicki 身体例外；DLL 调用同一套规则，行为、日志与导出表均不变。两份清单移至 source/logic/data/。
 0.10.10（新方向，Kerosene 式）：离线合成剧情服装的旧路线整体退役。游戏的服装（剧情服装、衣柜、商店、Kerosene）原样放行，由每帧的“人物修正”在活体 ped 上修好 Vicki 的人物类别：从她活体 ped 捕获的 30 个人物类别（身体、头部、面部、头发、眉毛、睫毛、发色……），每类一件；错件用游戏的 RemoveMetaPedItem 脱下，缺件用 BuildItemKey + DirectEquipItem 穿上，先加后删，头发永远不会掉光；alt/proxy 头发与胡须等额外发层只脱不补。玩家选的单件（理发发型、发色、妆容）会被保留而不再被回滚。纯规则在 vicki-logic（11 个主机测试）。旧合并代码、白名单与两份清单已删除。
+0.10.26（拒绝落地的件）：游戏不肯穿到某个 ped 上的人物件（替身和频繁换装的 ped 上的唇色——DirectEquipItem 接受了但该 ped 的 live 列表里永远不出现）在三次尝试失败后对该 ped 停用 30 秒，人物修正即可收敛（收敛为 done），不再每次 pass 重排队、25 秒放弃、下次换装又重来。
 0.10.25（脸部自愈）：人物修正以前只在排队的换装事件上运行，绕开 dress 钩子的整套 look（脚本 native、Kerosene 重建）会把 ped 的脸留成别人的且没有排队；游戏缓存的本地玩家指针在玩家 ped 被替换后也会过期（自检曾对一个无人再穿的废弃 ped 报错 3.5 小时）。现在：队列为空、mod 跟随的 ped 缺少 Vicki 脸部锚点且外观已安静 pass_settle_ms 时，为该 ped 排队一次修正（每个 ped 至少间隔 5 秒）。
 0.10.24（清掉旧调试/研究逻辑）：删除 dress 包装前置钩子、research 的 add-a-piece/finish/merge/from-state 钩子、watch 调用者日志、insist 计数器与 research ini 项（ini_version 9）。只剩 4 个钩子：换装入口、建人入口、会话开始、每帧；任何 dress 调用都不再被拦截或预记日志。
 0.10.23（不再拦截 dress 调用）：删除 dress 钩子里对同 ped 同 look 1 秒内重复请求的去重（连同 WEARS_LAST/WEARS_SKIPPED/WEARS_RUN 状态与会话重置）：游戏和 Kerosene 的 dress 调用一律原样放行。头部仍完全交给 Kerosene/游戏。

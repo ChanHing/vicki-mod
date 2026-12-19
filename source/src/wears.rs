@@ -164,6 +164,20 @@ struct Reconcile {
     asked: std::time::Instant,
 }
 
+/// 0.10.26: a person piece the game will not take onto a ped (`DirectEquipItem` succeeds but
+/// the piece never shows up on that ped's live list - seen for the lipstick on stand-in and
+/// rapidly re-dressed peds). After three failed attempts a piece is left off on that ped for
+/// a while instead of being re-queued on every pass, and the pass converges instead of
+/// giving up after 25 s.
+struct Unlandable {
+    ped: u64,
+    cat: u32,
+    item: u32,
+    fails: u32,
+    /// When the piece may be tried on this ped again.
+    until: std::time::Instant,
+}
+
 /// Person-pass log lines a session at most.
 static PERSON_SAID: AtomicU64 = AtomicU64::new(0);
 
@@ -275,6 +289,10 @@ pub struct Lead {
     handed: Mutex<Vec<(u32, u32, std::time::Instant)>>,
     /// The pending person pass (see [`Reconcile`]): at most one per lead.
     reconcile: Mutex<Option<Reconcile>>,
+    /// 0.10.26: pieces the game will not take onto a ped (see [`Unlandable`]).
+    unlandable: Mutex<Vec<Unlandable>>,
+    /// 0.10.26: the pieces this pass added (cat, item, when), checked against the next read.
+    last_adds: Mutex<Vec<(u32, u32, std::time::Instant)>>,
     /// 0.10.25: the last self-heal pass (ped, when): the queue-empty path queues a pass for a
     /// ped that lost Vicki's face only once per 5 s per ped, so a look the game keeps re-applying
     /// is never fought pass against pass.
@@ -325,6 +343,8 @@ impl Lead {
             last_selftest: Mutex::new(None),
             handed: Mutex::new(Vec::new()),
             reconcile: Mutex::new(None),
+            unlandable: Mutex::new(Vec::new()),
+            last_adds: Mutex::new(Vec::new()),
             self_heal: Mutex::new(None),
             rule: AtomicU64::new(1),
             has_wait: AtomicBool::new(false),
@@ -1818,6 +1838,9 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
         if let Ok(mut h) = lead.self_heal.lock() {
             *h = None;
         }
+        if let Ok(mut u) = lead.unlandable.lock() {
+            u.clear();
+        }
         // Asked for at once, and again when the lead's ped is built (`files_this_session`):
         // the game puts the save's outfit together from what is loaded by then.
         if lead.wearing() {
@@ -2304,7 +2327,18 @@ fn person_tick() {
         // the ped for almost a minute after the mod was switched off and on again.
         let can_request = now.saturating_duration_since(asked_at) >= std::time::Duration::from_millis(500);
         let mut requested_any = false;
+        if let Ok(mut adds) = lead.last_adds.lock() {
+            adds.clear();
+        }
         for p in &diff.add {
+            // 0.10.26: a piece the game will not take onto this ped is left off for a while.
+            let mut skip = false;
+            if let Ok(u) = lead.unlandable.lock() {
+                skip = u.iter().any(|u| u.ped == ped && u.cat == p.cat && u.item == p.item && now < u.until);
+            }
+            if skip {
+                continue;
+            }
             // 0.10.20: DirectEquipItem hands the piece to the game's outfit queue, which applies
             // it a moment later (about 25 ms a piece). Asking again on every 300 ms retry before
             // it had landed re-queued all 28 pieces over and over: the queue grew far faster
@@ -2370,6 +2404,9 @@ fn person_tick() {
                 if let Ok(mut h) = lead.handed.lock() {
                     h.push((p.cat, p.item, now));
                 }
+                if let Ok(mut adds) = lead.last_adds.lock() {
+                    adds.push((p.cat, p.item, now));
+                }
             } else {
                 if stage == 0 {
                     person_pass_say(format_args!(
@@ -2401,6 +2438,35 @@ fn person_tick() {
             let held: Vec<Live> = crate::metaped::live(ped).unwrap_or(live).iter().filter(|c| {
                 expected.iter().any(|e| e.cat == c.cat)
             }).map(|c| (c.cat, c.item)).collect();
+            // 0.10.26: a piece added by this pass (or the one before) that is still missing
+            // after three seconds counts as refused by the game on this ped; after three
+            // refusals it is left off for a while so the pass converges.
+            if let Ok(adds) = lead.last_adds.lock() {
+                if let Ok(mut un) = lead.unlandable.lock() {
+                    for (cat, item, when) in adds.iter().copied() {
+                        if now.saturating_duration_since(when) < std::time::Duration::from_secs(3) {
+                            continue;
+                        }
+                        if held.contains(&(cat, item)) {
+                            continue;
+                        }
+                        let entry = un.iter_mut().find(|u| u.ped == ped && u.cat == cat && u.item == item);
+                        match entry {
+                            Some(u) => {
+                                u.fails += 1;
+                                if u.fails >= 3 && now >= u.until {
+                                    u.until = now + std::time::Duration::from_secs(30);
+                                    person_pass_say(format_args!(
+                                        "{} wears: person pass: the game will not take Vicki's {:08x}:{:08x} onto ped {ped:#x} ({} attempts): left off for 30 s",
+                                        lead.name, cat, item, u.fails
+                                    ));
+                                }
+                            }
+                            None => un.push(Unlandable { ped, cat, item, fails: 1, until: now }),
+                        }
+                    }
+                }
+            }
             person_pass_say(format_args!(
                 "{} wears: person pass: right after asking the ped holds {} face/body person pieces (the game applies them a moment later): brows {:08x}, lashes {:08x}",
                 lead.name,

@@ -3,6 +3,23 @@
 Historical notes for the build. The current version is described in the
 [README](../README.md).
 
+## 0.10.26
+
+Lipstick on peds the game will not dress (found in the 0.10.24/0.10.25 logs):
+
+- On stand-in and rapidly re-dressed peds, Vicki's lipstick (`bb5a1e47:72c83830`) never
+  lands: `DirectEquipItem` accepts it, but the piece never shows up on that ped's live
+  MetaPed list, so every pass re-added it, the pass gave up after 25 s, and the next outfit
+  event started the tug-of-war again (the log's only recurring "add [...]" line).
+- 0.10.26: a piece added by a pass that is still missing three seconds later counts as
+  refused by the game on that ped; after three refusals the piece is left off that ped for
+  30 s (`Unlandable` per ped + piece). The pass then converges ("done") instead of giving
+  up, and the log says once "the game will not take Vicki's bb5a1e47:72c83830 onto ped
+  ...: left off for 30 s". A piece that lands late is tried again after the cooldown.
+
+Everything else is 0.10.25 (self-heal) / 0.10.24 (four hooks, head and dress calls
+untouched). 10 host tests, `cargo check` clean.
+
 ## 0.10.25
 
 Self-heal for a lost Vicki face (found in the 0.10.24 log, 21:34 onward):

@@ -2241,19 +2241,31 @@ fn person_tick() {
             }
         };
         let Some((ped, id, filed, kind, started, stage, tries, asked)) = due else { continue };
-        // A composed look is applied piece by piece. Adding Vicki's hair in the middle of
-        // that burst is what left a half-applied hairstyle on the ped: wait for a quiet
-        // moment (at most a second into the request) before touching the live look.
-        let quiet = lead.last_change.lock().ok().and_then(|at| *at).map_or(true, |at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(settings::pass_settle_ms()));
-        if !quiet && now.saturating_duration_since(started) < std::time::Duration::from_secs(1) {
-            person_next(lead, Some(now + std::time::Duration::from_millis(100)), None);
-            continue;
-        }
         let resolved = if ped >= 0x1_0000 {
             Some(ped)
         } else {
             lead.player_ped().or_else(|| Some(local_player()).filter(|p| *p >= 0x1_0000))
         };
+        // A composed look is applied piece by piece. Adding Vicki's hair in the middle of
+        // that burst is what left a half-applied hairstyle on the ped: wait for a quiet
+        // moment (at most a second into the request) before touching the live look.
+        let quiet = lead.last_change.lock().ok().and_then(|at| *at).map_or(true, |at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(settings::pass_settle_ms()));
+        if !quiet && now.saturating_duration_since(started) < std::time::Duration::from_secs(1) {
+            // 0.10.28: a face the game just swapped is not waited on. A chapter transition
+            // dresses the ped in another character's whole look (the log's 16:08 event: 29
+            // pieces, Lucia's brows/lashes on the player ped); waiting for the burst to
+            // settle left that face up to ~6 s. When Vicki's face anchors are off the ped,
+            // run now: the face snaps back in about a second, and the pass still only adds
+            // the missing pieces (never the hair).
+            let face_off = resolved.map_or(false, |p| crate::metaped::live(p).map_or(false, |live| {
+                let pairs: Vec<Live> = live.iter().map(|c| (c.cat, c.item)).collect();
+                !logic::ANCHORS.iter().all(|a| pairs.contains(a))
+            }));
+            if !face_off {
+                person_next(lead, Some(now + std::time::Duration::from_millis(100)), None);
+                continue;
+            }
+        }
         let Some(ped) = resolved else {
             let done = now.saturating_duration_since(started) > std::time::Duration::from_secs(4);
             person_next(lead, if done { None } else { Some(now + std::time::Duration::from_millis(150)) }, None);

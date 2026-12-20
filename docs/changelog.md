@@ -3,6 +3,26 @@
 Historical notes for the build. The current version is described in the
 [README](../README.md).
 
+## 0.10.28
+
+Fast face restore after the game swaps a face (the "chapter 4 mod not
+taking effect" report):
+
+- The log's 16:08 event: a chapter transition dresses the player ped in
+  another character's whole look (29 pieces, Lucia's brows/lashes on it).
+  The person pass detected the missing face anchors and re-applied, but
+  the face stayed wrong for ~6 s while the game's re-dressing burst
+  continued and the 28 pieces landed asynchronously - perceived as the
+  mod not taking effect.
+- 0.10.28: when Vicki's face anchors are off the ped, the pass no
+  longer waits for the look burst to settle - it runs at once (every
+  ~100 ms while the face is off), so the face snaps back in about a
+  second. The pass still only adds the missing pieces and never touches
+  the hair.
+
+Everything else is 0.10.27 (never touches another character's ped) /
+0.10.26 / 0.10.25 / 0.10.24. 10 host tests, `cargo check` clean.
+
 ## 0.10.27
 
 The mod no longer touches Jason (found in the 0.10.26 log, 03:34 onward):

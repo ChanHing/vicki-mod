@@ -54,7 +54,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.27 (the self-heal and the self-test only ever look at a ped of the leads own model: when the player is Jason the game-local player pointer names his ped, which the fallback used to feed them - that put Vicki face and body pieces onto Jason and flickered him. Now another character ped is never touched)";
+const VERSION: &str = "Vicki Mod 0.10.28 (a face the game just swapped is not waited on: a chapter transition dresses the ped in another characters whole look, and waiting for the burst to settle left that face up to ~6 s - now when Vicki face anchors are off the ped the pass runs at once and the face snaps back in about a second; the pass still only adds missing pieces and never the hair)";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;

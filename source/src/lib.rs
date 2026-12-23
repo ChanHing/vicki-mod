@@ -1,8 +1,7 @@
 //! The Vicki Mod, a standalone DLL: it loads into the
 //! runtime (Darner or larp/CNF), finds the game's image in memory, places its hooks ("a lead
 //! wears", `wears`), reads its settings from `vicki-mod.ini` (`settings`), and has a
-//! menu on F5 (`ui`, with `iat` hiding its keys from the game while it is open). `datapatch`
-//! (the Vicky mod's two outfit-data changes in memory) is kept but not used.
+//! menu on F5 (`ui`, with `iat` hiding its keys from the game while it is open).
 //!
 //! Two ways in:
 //! - as `winmm.dll` beside the runtime's exe (both darner.exe and larp.exe import winmm.dll):
@@ -13,8 +12,6 @@
 
 #![allow(non_snake_case, static_mut_refs, clippy::missing_safety_doc)]
 
-#[allow(dead_code)]
-mod datapatch;
 mod exports;
 mod hook;
 mod iat;
@@ -26,8 +23,6 @@ mod ui;
 // 0.10.0: the 0.9.8 dress hooks are back. Kerosene's Wardrobe calls the game's own dress
 // path; the hooks let its composed outfits through and `worn_under` merges their garments
 // onto Vicki's base skin (direction A), so Kerosene's clothing changes apply to Vicki.
-#[allow(dead_code)]
-mod watch;
 mod wears;
 
 use std::ffi::c_void;
@@ -54,7 +49,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "Vicki Mod 0.10.28 (a face the game just swapped is not waited on: a chapter transition dresses the ped in another characters whole look, and waiting for the burst to settle left that face up to ~6 s - now when Vicki face anchors are off the ped the pass runs at once and the face snaps back in about a second; the pass still only adds missing pieces and never the hair)";
+const VERSION: &str = "0.10.29";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;
@@ -192,8 +187,6 @@ pub(crate) enum Part {
     Story,
     Redirect,
     Wait,
-    Watch,
-    Research,
     Remote,
     Debug,
 }
@@ -210,8 +203,6 @@ impl Part {
             Part::Story => "story",
             Part::Redirect => "redirect",
             Part::Wait => "wait",
-            Part::Watch => "watch",
-            Part::Research => "research",
             Part::Remote => "remote",
             Part::Debug => "debug",
         }
@@ -289,7 +280,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         "from a mods folder".to_string()
     };
     log_part(Part::Mod, &format!(
-        "{VERSION} loaded {how}; host {} (pid {})",
+        "Vicki Mod {VERSION} loaded {how}; host {} (pid {})",
         host.display(),
         GetCurrentProcessId()
     ));

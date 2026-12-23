@@ -1,4 +1,4 @@
-Vicki Mod 0.10.28 (alpha 5.1 + optimizations)
+Vicki Mod 0.10.29 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -165,6 +165,21 @@ VODKA (vodka.exe + launcher):
   in the mods folder, as the install script does. The game build this mod
   hooks is still GTA VI 1.0.2.1, which VODKA 0.8.x and Kerosene 0.13.x both
   target.
+
+larp-more-better (v0.8.1+, larp-launcher.exe + bin\larp.exe):
+  1. Make a "mods" folder next to larp-launcher.exe (the install root, one
+     level above bin) and copy for-Darner\vicki-mod.dll into it, keeping the
+     name vicki-mod.dll. No renaming to winmm.dll and no launcher toggle are
+     needed; do not set LARP_NO_MODS=1.
+  2. The engine's own mod loader reads root\mods, bin\mods and
+     %LOCALAPPDATA%\larp\mods (first name wins), after the game image is
+     mapped and before its code runs. vicki-mod.ini and vicki-mod.log are
+     written beside the DLL.
+  3. Quick install: drag your larp-more-better folder (the one with
+     larp-launcher.exe, or its bin folder with larp.exe) onto
+     "Install for larp-more-better.cmd" in this package.
+  The game build this mod hooks is still GTA VI 1.0.2.1, which
+  larp-more-better v0.8.1 targets as well; Kerosene can stay installed.
   Auto log summary (NEW in 0.10.1): extract-log.bat/ps1 now ends with an == auto summary ==
       section that says whether the hooks were placed, the transparency check, whether the
       wardrobe merge triggered, and a PASS/FAIL/WARN verdict, so a report can be judged before
@@ -236,6 +251,7 @@ the vicki-mod-opt project.
 0.10.7 (mask fix): a game/Kerosene-wardrobe outfit that already carries Vicki's own base body (e.g. a mask added to her look) is merged even with one or two garments and no full-body piece, so the mask and its other pieces show; the 3-garment minimum only applies to outfits built on Lucia's own body.
 0.10.8 (install hardening): hook placement is all-or-nothing: if one patch fails part-way, the hooks already written are rolled back newest-first and read back against stock before the game's threads resume, so a failed install leaves the game unchanged (the log says "rolled back and verified", or "ROLLBACK FAILED ... restart the game" if a restore itself failed); no menu or every-frame work starts after a refused install.
 0.10.9 (refactor, no behaviour change): the story-outfit merge rules (sort_story, full_body, has_vicki_body, carries_vicki_body, story_gate, compose_story) moved to the new vicki-logic crate (source/logic), unit-tested on the host with `cargo test -p vicki-logic` (11 tests covering the 0.10.2 nails, 0.10.5 three-garment refusal and 0.10.7 Vicki-body merge); the DLL calls the same rules and its behaviour, logs and exports are unchanged. The two piece lists now live in source/logic/data/.
+0.10.29 (low-risk hardening + cleanup): the queued person pass no longer falls back to the game's cached local-player pointer (with the player switched to Jason before the pass ran, that pointer named his ped); the log header no longer repeats the mod name; ~1,600 lines of dead watch/datapatch/research code removed; 11 host tests; release builds with strip = "symbols".
 0.10.28 (fast face restore): when a chapter transition dresses the ped in another characters whole look, the pass no longer waits for the burst to settle - with Vicki face anchors off the ped it runs at once and the face snaps back in about a second (was ~6 s).
 0.10.27 (never touches another character): the self-heal and self-test only look at a ped of the leads own model - with the player switched to Jason the old fallback fed them his ped and Vicki face/body pieces were put onto it (the flicker and broken model reported). Now his ped is never touched.
 0.10.26 (refused pieces): a person piece the game will not take onto a ped (the lipstick on stand-in and rapidly re-dressed peds - DirectEquipItem accepts it but it never shows on that peds live list) is left off that ped after three failed attempts for 30 s, so the pass converges instead of re-queueing it on every pass and giving up after 25 s.

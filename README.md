@@ -4,10 +4,19 @@ Optimization build of [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory
 based on upstream **Alpha 5.1**, following the engineering practices of
 [larpcity/larp](https://github.com/larpcity/larp).
 
-## Latest version: 0.10.28
+## Latest version: 0.10.29
 
-Release file: `VickyMod-0.10.28-windows.zip` — `for-Darner/vicki-mod.dll`,
-`for-CNF/winmm.dll`, `Install for VODKA.cmd`, `README.txt`, `README-zh.txt`.
+Release file: `VickyMod-0.10.29-windows.zip` — `for-Darner/vicki-mod.dll`,
+`for-CNF/winmm.dll`, `Install for VODKA.cmd`, `Install for larp-more-better.cmd`,
+`README.txt`, `README-zh.txt`.
+
+0.10.29 is a low-risk hardening and cleanup release: the queued person pass
+no longer falls back to the game's cached local-player pointer (with the player
+switched to Jason before the pass ran, that pointer named his ped), the log
+header no longer repeats the mod name, ~1,600 lines of dead watch / datapatch /
+research code are removed, the release builds with `strip = "symbols"`, and the
+host tests are now 11. The install docs and the larp-more-better v0.8.1 support
+from the 0.10.28 package are unchanged.
 
 0.10.11 is a compatibility release: verified against **VODKA 0.8.1** and
 **Kerosene 0.13.5** (both current; both run GTA VI 1.0.2.1, the game executable
@@ -140,6 +149,14 @@ and removing the mod.
 it is enabled, then start the game as usual. `vicki-mod.ini` and
 `vicki-mod.log` are written beside the DLL. No renaming to `winmm.dll` is
 needed. It runs alongside Kerosene.
+
+**larp-more-better (v0.8.1+)**: create a `mods` folder next to
+`larp-launcher.exe` (the install root, one level above `bin`) and copy
+`for-Darner/vicki-mod.dll` into it. No renaming and no launcher toggle are
+needed (leave `LARP_NO_MODS` unset); the engine loads it after the title image
+is mapped and before the title code runs, and writes `vicki-mod.ini` /
+`vicki-mod.log` beside the DLL. `Install for larp-more-better.cmd` does this
+for you. It runs alongside Kerosene.
 
 ## Documentation
 

@@ -1,6 +1,6 @@
 [package]
 name = "vicki-mod"
-version = "0.10.28"
+version = "0.10.29"
 edition = "2021"
 description = "The Vicki Mod: play as Vicki in place of Lucia (standalone DLL)"
 license = "GPL-3.0-or-later"
@@ -30,6 +30,7 @@ windows-sys = { version = "=0.61.2", features = [
 
 [profile.release]
 debug = false
+strip = "symbols"
 panic = "abort"
 lto = true
 codegen-units = 1

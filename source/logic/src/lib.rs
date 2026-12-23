@@ -264,6 +264,21 @@ mod tests {
         assert!(diff.add.iter().all(|p| !is_hair_cat(p.cat) && p.cat != 0xb8f8_d0ae));
     }
 
+    /// Wrong pieces beside Vicki's own: one remove entry per distinct wrong piece, Vicki's own
+    /// never listed; an empty expected set never removes anything from the ped.
+    #[test]
+    fn wrong_pieces_beside_vickis_are_removed_once_and_never_without_expected() {
+        let cat = 0x7c50_ad43;
+        let own = VICKI_PERSON.iter().find(|p| p.cat == cat).unwrap().item;
+        let live = vec![(cat, own), (cat, 0x2e50_b2e8), (cat, 0x2e50_b2e8)];
+        let expected = [p(cat, own)];
+        let diff = person_diff(&live, &expected);
+        assert!(diff.add.is_empty(), "{diff:?}");
+        assert_eq!(diff.remove, vec![(cat, 0x2e50_b2e8)]);
+        let diff = person_diff(&live, &[]);
+        assert!(diff.is_empty(), "nothing expected, nothing taken off: {diff:?}");
+    }
+
     /// A story outfit on Lucia's face (the 2026-12-18 kind-3 looks): Vicki's body/face layers are
     /// there, Lucia's brows `2e50b2e8`, brow colour `776b20b8` and lashes `5305781b` are on top,
     /// and the head (hair/hair colour) is another character's. Vicki's three face layers come

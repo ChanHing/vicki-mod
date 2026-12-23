@@ -3,6 +3,43 @@
 Historical notes for the build. The current version is described in the
 [README](../README.md).
 
+## Package compatibility: larp-more-better v0.8.1 (no DLL change)
+
+The 0.10.28 DLL is unchanged. Added `Install for larp-more-better.cmd` and
+install instructions for larp-more-better v0.8.1: its native mod loader reads
+`root\mods`, `bin\mods` and `%LOCALAPPDATA%\larp\mods` (first filename wins),
+loading non-proxy DLLs after the GTA VI 1.0.2.1 image is mapped and before
+its code runs. `vicki-mod.dll` therefore works there with no renaming and no
+launcher toggle; Kerosene can stay installed.
+
+## 0.10.29
+
+Low-risk hardening and cleanup (normal path unchanged):
+
+- Never touch another character's ped, part 2: the queued person pass with
+  `ped == 0` (the build hook) resolved through
+  `player_ped().or_else(local_player)`. If the player switched to Jason before
+  the pass ran, `local_player` named his ped and the pass would have put
+  Vicki's 28 face/body pieces onto him. It now resolves only through
+  `player_ped()`, and a ped named by the dress hook must still be of the lead's
+  own model. The per-tick live snapshot no longer falls back to `local_player`
+  either.
+- Log header no longer repeats the name (`Vicki Mod Vicki Mod 0.10.29 (...)`):
+  `VERSION` is the bare version string; the long changelog blurb is gone from
+  the header and the load line reads `Vicki Mod 0.10.29 loaded ...`.
+- Dead code removed (~1,600 lines): `watch.rs`, `datapatch.rs`, the four
+  `research_*` functions with `each_piece` / `words_around`, `hook::hook_mid`,
+  the `[watch]` / `[research]` log partitions and the remote `dump` command.
+  `cargo check` clean with 0 warnings.
+- Release profile adds `strip = "symbols"`; the DLL is 578,048 B (-1 KB: LTO
+  had already dropped the dead code).
+- Host tests: 11 (new `person_diff` corner test: duplicate wrong pieces beside
+  Vicki's own are removed once; an empty expected set removes nothing).
+- `vicki-mod.ini` template notes `lucia_body/jason_body/lucia_moves/jason_moves`
+  are kept for old files only and have no effect.
+- `dist/for-Darner/` cleaned of the stale debug log and the old third-party
+  VODKA zip (moved out of the repository).
+
 ## 0.10.28
 
 Fast face restore after the game swaps a face (the "chapter 4 mod not

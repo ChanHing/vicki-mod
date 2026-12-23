@@ -420,8 +420,9 @@ const HEAD: &str = "\
 ;   Old files that say on are still read: as auto for Lucia, as full for Jason; the menu now shows all three states.
 ; jason: jason (himself), or a character's id (cal, boobie, drequan, raul, brian, vicki, mattia, ...).   jason_look: that character's outfit, from 0.
 ; swap_places: on, the character a lead plays as is shown as that lead (no doubles in scenes); off, as the game has them.
-; lucia_body, jason_body: own (the lead keeps their own skeleton and wears the character's look) or theirs (EXPERIMENTAL: the lead is built from the character's own model; shows after a load).
-; lucia_moves, jason_moves: with body theirs, whose fighting moves the lead gets: own (the lead's), other (the other lead's) or theirs (the character's own); shows after a load.
+; lucia_body, jason_body, lucia_moves, jason_moves: kept for old files only (still written so an
+;   older build reads the same file); in this edition they have no effect — both leads keep their
+;   own skeleton and fight as themselves.
 ; lucia_recent, jason_recent: the characters last picked, kept by the mod for the picker.
 ; lucia_was_swapped, jason_was_swapped: kept by the mod (yes once that lead has played as someone else: only then is their own look given back).
 ; story_garments: on (default): the game's own outfits (story costumes, wardrobe, shops) are worn as they are, while Vicki's own face and body are kept on the live ped (the whole head — hair, hair colour, hair layers, headwear — is left to the game / Kerosene). off, they stay as the game dressed the lead.

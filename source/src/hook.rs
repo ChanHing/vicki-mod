@@ -197,22 +197,6 @@ pub fn hook_entry(entry: usize, prologue: &[u8], before: Before, what: &'static 
     Ok(Patch { at: entry, expected: prologue.to_vec(), new: jump, what })
 }
 
-/// As [`hook_entry`], for a place in the middle of a routine: `bytes` are the whole,
-/// position-independent instructions standing at `place` (at least 5 bytes, nothing jumping
-/// into them past the first). `before` sees the registers as they are there; the address of
-/// `Regs::ret` is the stack pointer at the place (`ret` itself is the word standing there, not
-/// a return address).
-pub fn hook_mid(place: usize, bytes: &[u8], before: Before, what: &'static str) -> Result<Patch, String> {    let mut found = vec![0u8; bytes.len()];
-    if bytes.len() < 5 || !crate::mem::bytes(place, &mut found) || found != bytes {
-        return Err(format!("{what}: bytes at {place:#x} are {found:02x?}, expected {bytes:02x?}"));
-    }
-    let code = self::place(place, &thunk(before as usize, bytes, place + bytes.len(), true))?;
-    let mut jump = vec![0xE9];
-    jump.extend(rel32(place + 5, code)?);
-    jump.resize(bytes.len(), 0x90);
-    Ok(Patch { at: place, expected: bytes.to_vec(), new: jump, what })
-}
-
 #[repr(C, align(16))]
 struct AlignedContext(CONTEXT);
 

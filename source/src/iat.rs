@@ -175,11 +175,6 @@ pub fn remote_run() {
                 sleep(ms.unwrap_or(1000).min(600_000));
                 continue;
             }
-            if what == "dump" {
-                crate::watch::dump();
-                crate::log_part(crate::Part::Remote, "remote control: dump");
-                continue;
-            }
             if what == "state" || what == "snapshot" {
                 crate::wears::debug_snapshot("remote control");
                 crate::log_part(crate::Part::Remote, "remote control: state");

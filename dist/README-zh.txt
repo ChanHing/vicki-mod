@@ -1,4 +1,4 @@
-Vicki Mod 0.10.30 使用说明（中文）
+Vicki Mod 0.10.32 使用说明（中文）
 ================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，
@@ -226,6 +226,8 @@ Sweet-Victory/vicki-mod（Alpha 5.1），含来自 Darner 的移植代码
 0.10.8（安装加固）：钩子安装改为“全有或全无”。任何一个补丁中途失败，会把已写入的钩子按逆序写回并在游戏线程恢复前逐字节核对，因此安装失败不会留下半套钩子，游戏保持原样；日志会写明“已回滚并核对”，若回滚本身失败则明确提示“ROLLBACK FAILED … 重启游戏”。安装被拒绝后不会启动菜单（F5）和每帧逻辑。
 0.10.9（重构，无行为变化）：剧情服装合并的纯规则（sort_story、full_body、has_vicki_body、carries_vicki_body、story_gate、compose_story）移入新 crate vicki-logic（source/logic），可在本机直接 `cargo test -p vicki-logic` 跑 11 个单元测试，固定 0.10.2 的额外部件保留、0.10.5 的三件门槛拒绝与 0.10.7 的 Vicki 身体例外；DLL 调用同一套规则，行为、日志与导出表均不变。两份清单移至 source/logic/data/。
 0.10.10（新方向，Kerosene 式）：离线合成剧情服装的旧路线整体退役。游戏的服装（剧情服装、衣柜、商店、Kerosene）原样放行，由每帧的“人物修正”在活体 ped 上修好 Vicki 的人物类别：从她活体 ped 捕获的 30 个人物类别（身体、头部、面部、头发、眉毛、睫毛、发色……），每类一件；错件用游戏的 RemoveMetaPedItem 脱下，缺件用 BuildItemKey + DirectEquipItem 穿上，先加后删，头发永远不会掉光；alt/proxy 头发与胡须等额外发层只脱不补。玩家选的单件（理发发型、发色、妆容）会被保留而不再被回滚。纯规则在 vicki-logic（11 个主机测试）。旧合并代码、白名单与两份清单已删除。
+0.10.32（local_player 缓存过期）：转移存档或 Kerosene 重建人物后，游戏缓存的本地玩家指针可能仍指向不属于 Lucia 模型的 ped，mod 因此等满 3000 ms“等待本地玩家 ped 成为 Lucia 的模型”后放弃，留下游戏自己的外观。现在每个主角会记住换装钩子最后见到的、属于本模型的 ped，在缓存指针不一致时改用它（仍做同样的 of_lead_model 检查，绝不碰其他模型的 ped；每次换装事件刷新，新会话清空，最多保留 120 秒）。
+0.10.31（VODKA 热修）：VODKA 把游戏映像映射成改名模块（larp-image-<hash>.dll），0.10.30 的 GetModuleHandleW("game_scarlett_master.exe") 快速路径找不到，mod 停在启动阶段（F5 菜单不出来）。find_game() 现在还会遍历加载器模块列表（Toolhelp），只凭 code_ready（钩子位置上的游戏代码）认出游戏；日志缓冲每 250 ms 落盘一次，加载 10 秒仍找不到会写一行进度。VODKA 占用了 F5–F10（F5 强制步行）：在 VODKA 下请把 vicki-mod.ini 改成 menu_key = Home。
 0.10.30（性能版，基于 0.10.29 迭代）：活体 MetaPed 外观按块读取（每次读取的 ReadProcessMemory 调用约减少 60%），且每帧只读一次，由自检、自愈、脸部锚点检查与人物修正复用；找游戏先问加载器（GetModuleHandleW），再回退到内存扫描；菜单线程每 4 帧轮询一次手柄并缓存游戏窗口句柄；settings::reload() 在 ini 修改时间与长度不变时跳过读取。
 0.10.29（低风险加固与清理）：排队的人物修正不再回退到游戏缓存的本地玩家指针（若 pass 运行前玩家已切到 Jason，该指针指向他的 ped）；日志头不再重复 mod 名；删除约 1600 行无用的 watch/datapatch/research 代码；主机测试 11 个；release 启用 strip = "symbols"。
 0.10.28（脸部快速恢复）：章节切换把 ped 穿成别人的整套 look 时，pass 不再等穿装波结束——Vicki 脸部锚点缺失就立刻运行，脸约 1 秒内弹回（原来要约 6 秒）。

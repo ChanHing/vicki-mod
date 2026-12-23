@@ -33,7 +33,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows_sys::core::BOOL;
-use windows_sys::Win32::Foundation::{HMODULE, SYSTEMTIME, TRUE};
+use windows_sys::Win32::Foundation::{CloseHandle, HMODULE, INVALID_HANDLE_VALUE, SYSTEMTIME, TRUE};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::LibraryLoader::{
     DisableThreadLibraryCalls, GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LoadLibraryW,
@@ -49,7 +49,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "0.10.30";
+const VERSION: &str = "0.10.32";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;
@@ -210,7 +210,6 @@ impl Part {
 }
 
 pub(crate) fn log_part(part: Part, line: &str) {
-    let Some(path) = SELF_PATH.get() else { return };
     let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
     unsafe { GetLocalTime(&mut t) };
     let stamped = format!(
@@ -228,12 +227,24 @@ pub(crate) fn log_part(part: Part, line: &str) {
         state.pending.len() >= 64
             || state.last_flush.map_or(true, |t| t.elapsed() >= Duration::from_secs(1))
     };
-    if !due {
-        return;
+    if due {
+        flush_log();
     }
+}
+
+/// Writes the queued lines to the log file and rolls it over past LOG_LIMIT.
+///
+/// 0.10.31: also called every 250 ms by a flusher thread, so lines queued while the worker is
+/// busy or waiting (e.g. "game found at ...") reach the file right away instead of sitting in
+/// memory until the next log line happens to be written.
+fn flush_log() {
+    let Some(path) = SELF_PATH.get() else { return };
     // Stage 2: take the queued lines out from under the lock.
     let lines = {
         let mut state = LOG.lock().unwrap_or_else(|e| e.into_inner());
+        if state.pending.is_empty() {
+            return;
+        }
         std::mem::take(&mut state.pending)
     };
     // Stage 3: write them (the file handle is ours now, no lock is held).
@@ -272,6 +283,12 @@ pub(crate) fn log_part(part: Part, line: &str) {
 }
 
 unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
+    // 0.10.31: the log's batch buffer is also written from its own thread every 250 ms, so a
+    // line queued while the worker waits (e.g. "game found at ...") shows up right away.
+    std::thread::spawn(|| loop {
+        std::thread::sleep(Duration::from_millis(250));
+        flush_log();
+    });
     let host = module_path(std::ptr::null_mut());
     let how = if AS_PROXY {
         let bound = exports::VS_SLOTS.iter().filter(|&&s| s != 0).count();
@@ -288,10 +305,13 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     // The game's image: looked for every 0.25 s for up to five minutes (the runtime maps it
     // some time after the start).
     let mut game = 0usize;
-    for _ in 0..1200 {
+    for tries in 0..1200 {
         if let Some(base) = find_game() {
             game = base;
             break;
+        }
+        if tries == 40 {
+            log_part(Part::Mod, "still looking for the game image 10 s after load (module list and memory scan)");
         }
         std::thread::sleep(Duration::from_millis(250));
     }
@@ -347,12 +367,48 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         std::thread::sleep(Duration::from_millis(500));
     }
 }
+/// The bases of the modules the loader has in this process (Toolhelp snapshot). Under VODKA
+/// the game image is a renamed module (`larp-image-<hash>.dll`), so it cannot be asked for by
+/// the game's file name; it is still on this list.
+unsafe fn module_bases() -> Vec<usize> {
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W,
+        TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32,
+    };
+    let mut bases = Vec::new();
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId()) };
+    if snap.is_null() || snap == INVALID_HANDLE_VALUE {
+        return bases;
+    }
+    let mut e: MODULEENTRY32W = unsafe { std::mem::zeroed() };
+    e.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
+    if unsafe { Module32FirstW(snap, &mut e) } != 0 {
+        loop {
+            let base = e.modBaseAddr as usize;
+            if base >= 0x1_0000 {
+                bases.push(base);
+            }
+            if unsafe { Module32NextW(snap, &mut e) } == 0 {
+                break;
+            }
+        }
+    }
+    unsafe { CloseHandle(snap) };
+    bases
+}
+
 /// Walks this process's memory for the start of a mapped image whose PE header is the game's.
 /// Headers are read with ReadProcessMemory, so a page that goes away meanwhile is only a failed
 /// read.
 ///
 /// 0.10.30: first ask the loader for the game's own module (O(1), no memory scan). The scan is
 /// the fallback for a host that maps the image under another name or by hand.
+///
+/// 0.10.31: then every module on the loader's list, judged by `code_ready` alone (the game's
+/// code at the hooks' places): VODKA maps the game as `larp-image-<hash>.dll`, so its name is
+/// not `game_scarlett_master.exe` and its PE header need not be the file's. Only if neither
+/// finds it does the address-space scan run (which can be very slow in a host with many
+/// mappings).
 unsafe fn find_game() -> Option<usize> {
     let process = GetCurrentProcess();
     let name: Vec<u16> = "game_scarlett_master.exe\0".encode_utf16().collect();
@@ -360,6 +416,11 @@ unsafe fn find_game() -> Option<usize> {
     if !module.is_null() {
         let base = module as usize;
         if is_game_header(process, base) && wears::code_ready(base) {
+            return Some(base);
+        }
+    }
+    for base in unsafe { module_bases() } {
+        if wears::code_ready(base) {
             return Some(base);
         }
     }

@@ -4,18 +4,39 @@ Optimization build of [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory
 based on upstream **Alpha 5.1**, following the engineering practices of
 [larpcity/larp](https://github.com/larpcity/larp).
 
-## Latest version: 0.10.30
+## Latest version: 0.10.32
 
-Release file: `VickyMod-0.10.30-windows.zip` — `for-Darner/vicki-mod.dll`,
+Release file: `VickyMod-0.10.32-windows.zip` — `for-Darner/vicki-mod.dll`,
 `for-CNF/winmm.dll`, `Install for VODKA.cmd`, `Install for larp-more-better.cmd`,
 `README.txt`, `README-zh.txt`.
 
+0.10.32 fixes the stale local-player pointer: the game's cached
+`local_player()` pointer can lag behind after a save transfer or a Kerosene
+rebuild and name a ped that is not of Lucia's model. The mod used to give up
+(`[wait] gave up after 3000 ms waiting for the local player ped to be one of
+Lucia's model`) and leave the game's own look on. Now the ped the dress hook
+last saw that is still a ped of Lucia's model is remembered per lead (only
+when it passes the same `of_lead_model` check), and `player_ped()` falls
+back to it while `local_player()` disagrees; it is refreshed on every dress
+event and cleared when a session starts. Together with 0.10.31's VODKA game
+lookup and 250 ms log flush, this covers the transferred-save case.
+
+0.10.31 is a hotfix for VODKA hosts: VODKA maps the game image as a renamed
+module (`larp-image-<hash>.dll`), so 0.10.30's `GetModuleHandleW(
+"game_scarlett_master.exe")` fast path missed and the mod never got to its
+hooks (no menu on F5). `find_game()` now also walks the loader's module list
+(Toolhelp) and accepts the game by its code at the hook sites
+(`wears::code_ready`), whatever the module is called. The log buffer is
+flushed every 250 ms so startup lines appear at once, and a 10 s progress
+line marks a lookup that is still running.
+
 0.10.30 is the performance iteration on top of 0.10.29: the live MetaPed look
-is read in blocks (about 60% fewer `ReadProcessMemory` calls) and read once per
-tick and reused by the self-test, self-heal, face-off check and pass; the game
-lookup asks the loader (`GetModuleHandleW`) before scanning memory; the menu
-thread polls the pad every fourth frame and caches the game window handle;
-`settings::reload()` skips an unchanged `vicki-mod.ini` (mtime + length).
+is read in blocks (about 60% fewer `ReadProcessMemory` calls) and read once
+per tick and reused by the self-test, self-heal, face-off check and pass; the
+game lookup asks the loader (`GetModuleHandleW`) before scanning memory; the
+menu thread polls the pad every fourth frame and caches the game window
+handle; `settings::reload()` skips an unchanged `vicki-mod.ini` (mtime +
+length).
 
 0.10.29 is the low-risk base: the queued person pass no longer falls back to
 the game's cached local-player pointer (with the player switched to Jason
@@ -179,7 +200,7 @@ for you. It runs alongside Kerosene.
 
 ## Documentation
 
-- [docs/changelog.md](docs/changelog.md) — release history (0.9.x – 0.10.30) and removed features
+- [docs/changelog.md](docs/changelog.md) — release history (0.9.x – 0.10.32) and removed features
 - [docs/story-dresses-and-wardrobe.md](docs/story-dresses-and-wardrobe.md) — the three-state wardrobe, why `Auto` is the default, the chapter-1 yacht bug, how `story_merge` prevents a repeat, and what to check in the log
 - [docs/body-shape-research.md](docs/body-shape-research.md) — Kerosene body-control mechanism, why shape is safe for cutscenes, the port plan, risks and credits
 - [docs/skin-routes.md](docs/skin-routes.md) — historical: the two tattoo-removal routes that are gone now

@@ -12,6 +12,46 @@ loading non-proxy DLLs after the GTA VI 1.0.2.1 image is mapped and before
 its code runs. `vicki-mod.dll` therefore works there with no renaming and no
 launcher toggle; Kerosene can stay installed.
 
+## 0.10.32
+
+Stale local-player pointer (transferred saves / Kerosene rebuilds):
+
+- The game's cached `local_player()` pointer (`game+0xAB56E38`) can lag
+  behind after a save is imported or transferred and name a ped that is not
+  of Lucia's model (or an abandoned ped). `dress_player()` then found no
+  player ped, `Waiting::Ped` polled for 3000 ms and gave up (`the game's own
+  look stays until the next request`), and the person pass / self-test
+  skipped the live read for that tick.
+- Each lead now remembers the last ped the dress hook saw that is a ped of
+  its model (`note_ped`, only when it passes the same `of_lead_model` check
+  as before; refreshed on every dress event and on a fresh `local_player()`
+  match, cleared when a session starts, kept at most 120 s). `player_ped()`
+  falls back to it while `local_player()` names another ped, and logs once
+  per 10 s which ped it is following instead. It never falls back to a ped
+  of another model (the 0.10.27 / 0.10.29 rule still holds).
+
+## 0.10.31
+
+Hotfix for VODKA hosts (0.10.30's game lookup missed the game there):
+
+- Under VODKA the game image is mapped as a renamed module
+  (`larp-image-<hash>.dll`), not `game_scarlett_master.exe`, so 0.10.30's
+  `GetModuleHandleW("game_scarlett_master.exe")` fast path always missed.
+  `find_game()` now also walks the loader's module list (Toolhelp snapshot)
+  and accepts a module by `wears::code_ready` alone (the game's code at the
+  hook sites), without depending on its name or PE header. The address-space
+  scan remains the last resort.
+- The log buffer is now also flushed by a 250 ms background thread: lines
+  queued while the worker is waiting (e.g. `game found at ...`) appear in
+  `vicki-mod.log` right away instead of staying in memory until the next
+  log line. A `still looking for the game image 10 s after load` line marks
+  a worker stuck before the game was found.
+- Compatibility notes: VODKA keeps F5-F10 for itself (F5 force on-foot), so
+  under VODKA pick another menu key in `vicki-mod.ini` (e.g. `menu_key = Home`).
+  A save transferred from another setup can carry a look with no head/body
+  (invisible Lucia); Kerosene's Restore Character / failsafe repairs it, and
+  a fresh save made after that stores the repaired look.
+
 ## 0.10.30
 
 Performance iteration on top of 0.10.29 (normal behaviour unchanged):

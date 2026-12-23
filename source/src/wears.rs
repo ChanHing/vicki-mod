@@ -186,6 +186,11 @@ pub const NOT_FOUND: usize = 3;
 /// 0.10.6: how often a pending bounded wait is polled on the game's every-frame hook.
 const WAIT_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// 0.10.32: how long a ped seen by the dress hook is kept as the fallback for a stale
+/// `local_player()` pointer when the hook has not seen it again (it is refreshed on every
+/// dress event and on every matching `local_player()` read, and cleared when a session starts).
+const PED_CACHE_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// 0.10.6: what a bounded wait waits for. Adapted from beautyLu's explicit model wait/timeout:
 /// the game streams its models in after a load, and a character or ped that is not there yet
 /// must not be given up for good at the first look.
@@ -289,6 +294,12 @@ pub struct Lead {
     unlandable: Mutex<Vec<Unlandable>>,
     /// 0.10.26: the pieces this pass added (cat, item, when), checked against the next read.
     last_adds: Mutex<Vec<(u32, u32, std::time::Instant)>>,
+    /// 0.10.32: the last ped of this lead's model the dress hook saw (ped, when). When the
+    /// game's cached local-player pointer (`local_player`) lags behind and names a ped of
+    /// another model, `player_ped()` falls back to this one instead of giving up.
+    last_ped: Mutex<Option<(u64, std::time::Instant)>>,
+    /// 0.10.32: when the fallback to `last_ped` was last logged (at most once per 10 s).
+    ped_fallback_said: Mutex<Option<std::time::Instant>>,
     /// 0.10.25: the last self-heal pass (ped, when): the queue-empty path queues a pass for a
     /// ped that lost Vicki's face only once per 5 s per ped, so a look the game keeps re-applying
     /// is never fought pass against pass.
@@ -342,6 +353,8 @@ impl Lead {
             unlandable: Mutex::new(Vec::new()),
             last_adds: Mutex::new(Vec::new()),
             self_heal: Mutex::new(None),
+            last_ped: Mutex::new(None),
+            ped_fallback_said: Mutex::new(None),
             rule: AtomicU64::new(1),
             has_wait: AtomicBool::new(false),
             wait: Mutex::new(None),
@@ -523,9 +536,61 @@ impl Lead {
 
     /// The local player ped if it is a ped of this lead's model (the lead's own, or the
     /// character's when "body: theirs" is on).
+    ///
+    /// 0.10.32: the game's cached local-player pointer (`local_player`) can lag behind after a
+    /// save transfer / Kerosene rebuild and name a ped that is not of this lead's model (or an
+    /// abandoned ped). The dress hook still sees the live ped of this lead's model; the last
+    /// such ped seen is remembered (`last_ped`) and used while the cached pointer disagrees,
+    /// as long as it still is a ped of this lead's model. Never a ped of another model: the
+    /// same `of_lead_model` check as the direct path.
     fn player_ped(&self) -> Option<u64> {
         let player = local_player();
-        self.of_lead_model(player).then_some(player)
+        if self.of_lead_model(player) {
+            self.note_ped(player);
+            return Some(player);
+        }
+        let cached = match self.last_ped.lock() {
+            Ok(mut slot) => match *slot {
+                Some((ped, when)) if when.elapsed() <= PED_CACHE_FOR && self.of_lead_model(ped) => Some(ped),
+                Some(_) => {
+                    *slot = None;
+                    None
+                }
+                None => None,
+            },
+            Err(_) => None,
+        };
+        if let Some(ped) = cached {
+            let due = match self.ped_fallback_said.lock() {
+                Ok(mut at) => match *at {
+                    Some(t) if t.elapsed() < std::time::Duration::from_secs(10) => false,
+                    _ => {
+                        *at = Some(std::time::Instant::now());
+                        true
+                    }
+                },
+                Err(_) => false,
+            };
+            if due {
+                say(format_args!(
+                    "  {}: the game's local-player pointer names {player:#x}, not a ped of {}'s model; following the ped 0x{ped:x} the dress hook last saw",
+                    self.name, self.name
+                ));
+            }
+            return Some(ped);
+        }
+        None
+    }
+
+    /// 0.10.32: remembers `ped` if it is a ped of this lead's model (called by the dress hook,
+    /// which sees the ped the game really dresses, and by `player_ped` on a fresh match).
+    fn note_ped(&self, ped: u64) {
+        if ped < 0x1_0000 || !self.of_lead_model(ped) {
+            return;
+        }
+        if let Ok(mut slot) = self.last_ped.lock() {
+            *slot = Some((ped, std::time::Instant::now()));
+        }
     }
 
     /// Whether `ped` is still a ped of this lead's model.
@@ -1568,6 +1633,7 @@ unsafe extern "C" fn outfit_entered(regs: *mut Regs) {
     let Some(lead) = record.and_then(lead_of_record) else {
         // "Body: theirs": a ped of the character's own model, which the lead is built from.
         if let Some(lead) = record.and_then(|r| LEADS.iter().find(|l| l.body_theirs() && r != 0 && l.other_record.load(Relaxed) as u64 == r)) {
+            lead.note_ped(regs.rcx);
             if let Some(look) = lead.body_worn(regs.rdx) {
                 lead.body_files();
                 wears_said(lead, "body: theirs: dressed in the look picked", regs.rdx, regs.rcx, regs.ret);
@@ -1582,6 +1648,7 @@ unsafe extern "C" fn outfit_entered(regs: *mut Regs) {
         }
         return;
     };
+    lead.note_ped(regs.rcx);
     let wearing = lead.wearing();
     match lead.worn(regs.rdx, regs.rcx) {
         Some(look) => {
@@ -1833,6 +1900,10 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
         }
         if let Ok(mut h) = lead.self_heal.lock() {
             *h = None;
+        }
+        // 0.10.32: the ped of the session before is not this session's player.
+        if let Ok(mut p) = lead.last_ped.lock() {
+            *p = None;
         }
         if let Ok(mut u) = lead.unlandable.lock() {
             u.clear();

@@ -29,6 +29,8 @@ const ECS_OFF: usize = 0x9c;
 const COUNT_OFF: usize = 0x160;
 const BLOCKS_OFF: usize = 0x168;
 const ENTRY_SIZE: usize = 0x28;
+/// One block of three consecutive entries, read in one go.
+const BLOCK_BYTES: usize = 3 * ENTRY_SIZE;
 const DEF_ITEM_OFF: usize = 0x50;
 const DEF_CAT_OFF: usize = 0x54;
 const RECORD_OFF: usize = 0x08;
@@ -67,24 +69,52 @@ pub fn meta_of(ped: u64) -> Option<u64> {
 
 /// Every component of the ped's live MetaPed look, in the game's order. `None` when the ped or
 /// its MetaPed object cannot be read (no such ped, not streamed in, or no look).
+///
+/// 0.10.30: read in blocks of three entries — the block pointers in one read, each block's
+/// 0x78 bytes in one read, and a definition's item + category (contiguous at +0x50/+0x54) in
+/// one read — instead of a separate `ReadProcessMemory` per pointer and per field.
 pub fn live(ped: u64) -> Option<Vec<Comp>> {
     let meta = meta_of(ped)? as usize;
     let count = mem::u32(meta + COUNT_OFF)? as usize;
     if count > MAX_COMPONENTS {
         return None;
     }
+    if count == 0 {
+        return Some(Vec::new());
+    }
     let mut out = Vec::with_capacity(count);
-    for i in 0..count {
-        let block = mem::u64(meta + BLOCKS_OFF + (i / 3) * 8)? as usize;
+    let blocks = (count + 2) / 3;
+    let mut ptrs = vec![0u8; blocks * 8];
+    if !mem::bytes(meta + BLOCKS_OFF, &mut ptrs) {
+        return None;
+    }
+    for b in 0..blocks {
+        let block = u64::from_le_bytes(ptrs[b * 8..b * 8 + 8].try_into().ok()?) as usize;
         if block < 0x1_0000 {
             return None;
         }
-        let entry = block.checked_add((i % 3) * ENTRY_SIZE)?;
-        let def = mem::u64(entry)? as usize;
-        let item = mem::u32(def + DEF_ITEM_OFF)?;
-        let cat = mem::u32(def + DEF_CAT_OFF)?;
-        let key = mem::u64(entry + RECORD_OFF).and_then(|rec| key_in_record(rec as usize, item));
-        out.push(Comp { cat, item, key });
+        let mut raw = [0u8; BLOCK_BYTES];
+        if !mem::bytes(block, &mut raw) {
+            return None;
+        }
+        for j in 0..3 {
+            if b * 3 + j >= count {
+                break;
+            }
+            let e = j * ENTRY_SIZE;
+            let def = u64::from_le_bytes(raw[e..e + 8].try_into().ok()?) as usize;
+            let rec = u64::from_le_bytes(raw[e + RECORD_OFF..e + RECORD_OFF + 8].try_into().ok()?);
+            let mut item_cat = [0u8; 8];
+            if !mem::bytes(def + DEF_ITEM_OFF, &mut item_cat) {
+                return None;
+            }
+            // 0.10.30: item (+0x50) and category (+0x54) are contiguous, read as one 8-byte word.
+            let item = u32::from_le_bytes(item_cat[..4].try_into().ok()?);
+            let cat_at = DEF_CAT_OFF - DEF_ITEM_OFF;
+            let cat = u32::from_le_bytes(item_cat[cat_at..cat_at + 4].try_into().ok()?);
+            let key = key_in_record(rec as usize, item);
+            out.push(Comp { cat, item, key });
+        }
     }
     Some(out)
 }

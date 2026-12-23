@@ -37,7 +37,7 @@ use windows_sys::Win32::UI::Input::XboxController::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DispatchMessageW, EnumWindows, GetClientRect,
-    GetForegroundWindow, GetWindowThreadProcessId, HWND_TOPMOST, IsWindowVisible, LWA_ALPHA, MSG, MSLLHOOKSTRUCT,
+    GetForegroundWindow, GetWindowThreadProcessId, HWND_TOPMOST, IsWindow, IsWindowVisible, LWA_ALPHA, MSG, MSLLHOOKSTRUCT,
     MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, RegisterClassW, SW_HIDE, SWP_NOACTIVATE,
     SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage,
     UnhookWindowsHookEx, WH_MOUSE_LL, WM_MOUSEWHEEL, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
@@ -837,11 +837,15 @@ pub fn run() {
     // How long Up or Down (key or D-pad) has been held, in frames: a held one moves on.
     let mut held: [u32; 2] = [0, 0];
     let mut pad_before: u16 = 0;
+    let mut pad: u16 = 0;
     let mut shown = false;
     let mut frame = 0u64;
     let mut wheel_hook: *mut core::ffi::c_void = std::ptr::null_mut();
     // The height the window's round corners were last cut for.
     let mut cut_for = 0;
+    // 0.10.30: the game window is looked up at most once a second, or when its handle dies.
+    let mut game_cache: HWND = std::ptr::null_mut();
+    let mut game_checked = 0u64;
     loop {
         frame += 1;
         let mut msg: MSG = unsafe { std::mem::zeroed() };
@@ -866,17 +870,22 @@ pub fn run() {
             more_pressed[i] = front && down && !more_before[i];
             more_before[i] = down;
         }
-        // The first Xbox pad that answers.
-        let mut pad: u16 = 0;
-        for user in 0..4 {
-            let mut st: XINPUT_STATE = unsafe { std::mem::zeroed() };
-            if unsafe { XInputGetState(user, &mut st) } == 0 {
-                pad = st.Gamepad.wButtons;
-                break;
+        // The first Xbox pad that answers. 0.10.30: polled every fourth frame (~64 ms) instead
+        // of four XInput calls every 16 ms; a button tap still lands within a frame or two.
+        let mut pad_new: u16 = 0;
+        if frame % 4 == 0 {
+            let mut now_pad: u16 = 0;
+            for user in 0..4 {
+                let mut st: XINPUT_STATE = unsafe { std::mem::zeroed() };
+                if unsafe { XInputGetState(user, &mut st) } == 0 {
+                    now_pad = st.Gamepad.wButtons;
+                    break;
+                }
             }
+            pad = now_pad;
+            pad_new = pad & !pad_before;
+            pad_before = pad;
         }
-        let pad_new = pad & !pad_before;
-        pad_before = pad;
         let pad_on = |b: u16| front && pad_new & b != 0;
         // Up and Down held: after a third of a second, one step every third frame.
         let up_down = [
@@ -1069,7 +1078,16 @@ pub fn run() {
         // Shown while open and the game is in front; placed over the game window's top left.
         let want = OPEN.load(Relaxed) && front;
         if want {
-            let game = game_window();
+            let game = if !game_cache.is_null()
+                && frame.saturating_sub(game_checked) < 60
+                && unsafe { IsWindow(game_cache) } != 0
+            {
+                game_cache
+            } else {
+                game_cache = game_window();
+                game_checked = frame;
+                game_cache
+            };
             let mut p = POINT { x: 40, y: 40 };
             if !game.is_null() {
                 unsafe { ClientToScreen(game, &mut p) };

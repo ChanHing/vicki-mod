@@ -4,19 +4,26 @@ Optimization build of [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory
 based on upstream **Alpha 5.1**, following the engineering practices of
 [larpcity/larp](https://github.com/larpcity/larp).
 
-## Latest version: 0.10.29
+## Latest version: 0.10.30
 
-Release file: `VickyMod-0.10.29-windows.zip` — `for-Darner/vicki-mod.dll`,
+Release file: `VickyMod-0.10.30-windows.zip` — `for-Darner/vicki-mod.dll`,
 `for-CNF/winmm.dll`, `Install for VODKA.cmd`, `Install for larp-more-better.cmd`,
 `README.txt`, `README-zh.txt`.
 
-0.10.29 is a low-risk hardening and cleanup release: the queued person pass
-no longer falls back to the game's cached local-player pointer (with the player
-switched to Jason before the pass ran, that pointer named his ped), the log
-header no longer repeats the mod name, ~1,600 lines of dead watch / datapatch /
-research code are removed, the release builds with `strip = "symbols"`, and the
-host tests are now 11. The install docs and the larp-more-better v0.8.1 support
-from the 0.10.28 package are unchanged.
+0.10.30 is the performance iteration on top of 0.10.29: the live MetaPed look
+is read in blocks (about 60% fewer `ReadProcessMemory` calls) and read once per
+tick and reused by the self-test, self-heal, face-off check and pass; the game
+lookup asks the loader (`GetModuleHandleW`) before scanning memory; the menu
+thread polls the pad every fourth frame and caches the game window handle;
+`settings::reload()` skips an unchanged `vicki-mod.ini` (mtime + length).
+
+0.10.29 is the low-risk base: the queued person pass no longer falls back to
+the game's cached local-player pointer (with the player switched to Jason
+before the pass ran, that pointer named his ped), the log header no longer
+repeats the mod name, ~1,600 lines of dead watch / datapatch / research code
+are removed, the release builds with `strip = "symbols"`, and the host tests
+are now 11. The install docs and the larp-more-better v0.8.1 support from the
+0.10.28 package are unchanged.
 
 0.10.11 is a compatibility release: verified against **VODKA 0.8.1** and
 **Kerosene 0.13.5** (both current; both run GTA VI 1.0.2.1, the game executable
@@ -121,8 +128,8 @@ Full release history:
 | **Revocable redirect rules** | Each lead's look redirect has a generation number. Changing look/character, turning the mod off or starting a session bumps it, cancels pending waits, clears the story-made look and restores the lead's own default look. |
 | **All-or-nothing hook install** | Hooks are written together while other threads are suspended. If one patch fails part-way, the hooks already written are restored newest-first and read back (`same` vs stock) before threads resume; the log says nothing changed, N hooks were rolled back and verified, or `ROLLBACK FAILED: ... restart the game`. |
 | **Settings hot reload** | `vicki-mod.ini` is re-read every 500 ms: `wardrobe`, `story_garments`, `mod` apply live; `lucia` / `lucia_body` apply at the next ped. Half-written or BOM-prefixed ini files are handled safely. |
-| **Debug snapshot (F6)** | Writes a read-only `[debug]` state snapshot (settings, models, status, pending wait, rule generation, story look, player match, piece cache). `vicki-mod.keys` remote control accepts `state` / `snapshot` / `dump`. |
-| **Unit-tested person rules** | The pure person-pass rules (Vicki's 30 person pieces, face anchors, per-category diff with additions before removals, the seed stage never forcing the shipped hair into an empty hair window, and — in root-fix mode — `person_diff_no_hair` filtering every head-worn category (hair, colour, strands/caps, althair/beard, hair accessories, hats, helmets, bandanas, headphones, masks, shades, goggles, piercings) out of add/remove/extras while Vicki's face and body stay enforced) live in `source/logic` (`vicki-logic`, no Windows dependency) and run as 20 host tests with `cd source && cargo test -p vicki-logic`. |
+| **Debug snapshot (F6)** | Writes a read-only `[debug]` state snapshot (settings, models, status, pending wait, rule generation, story look, player match, piece cache). `vicki-mod.keys` remote control accepts `state` / `snapshot`. |
+| **Unit-tested person rules** | The pure person-pass rules (Vicki's 30 person pieces, face anchors, per-category diff with additions before removals, head categories never touched, snapshot keeps only face/body) live in `source/logic` (`vicki-logic`, no Windows dependency) and run as 11 host tests with `cd source && cargo test -p vicki-logic`. |
 
 Removed / not ported: skin routes and the per-frame MetaPed diagnostic (tattoos
 live in the game's native layers), the body-shape / thigh / muscle / height
@@ -158,9 +165,21 @@ is mapped and before the title code runs, and writes `vicki-mod.ini` /
 `vicki-mod.log` beside the DLL. `Install for larp-more-better.cmd` does this
 for you. It runs alongside Kerosene.
 
+**Other mods**:
+- **VISE** (VI Script Extender): loads `.asi` / `.dll` mods from the mods
+  folders and runs alongside this mod; this mod keeps its own four hooks and
+  does not require or use VISE.
+- **kerosene-protagonist-extra**: its Protagonist Mod can play Vicky with its
+  own face / skin / body-shape set and repairs story dress-ups itself. That
+  overlaps this mod's person pass — pick one Vicky provider (this mod, or its
+  Vicky option), or test the pair before relying on it.
+- **Modmee character editor** (VISE plugin): its editor is on F5 by default,
+  the same key as this mod's menu. Rebind this mod's menu key (`menu_key` in
+  `vicki-mod.ini` or the Menu key row) if both are installed.
+
 ## Documentation
 
-- [docs/changelog.md](docs/changelog.md) — release history (0.9.x – 0.10.28) and removed features
+- [docs/changelog.md](docs/changelog.md) — release history (0.9.x – 0.10.30) and removed features
 - [docs/story-dresses-and-wardrobe.md](docs/story-dresses-and-wardrobe.md) — the three-state wardrobe, why `Auto` is the default, the chapter-1 yacht bug, how `story_merge` prevents a repeat, and what to check in the log
 - [docs/body-shape-research.md](docs/body-shape-research.md) — Kerosene body-control mechanism, why shape is safe for cutscenes, the port plan, risks and credits
 - [docs/skin-routes.md](docs/skin-routes.md) — historical: the two tattoo-removal routes that are gone now

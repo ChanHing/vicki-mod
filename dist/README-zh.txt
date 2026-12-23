@@ -1,4 +1,4 @@
-Vicki Mod 0.10.29 使用说明（中文）
+Vicki Mod 0.10.30 使用说明（中文）
 ================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，
@@ -153,6 +153,16 @@ larp-more-better（v0.8.1+，larp-launcher.exe + bin\larp.exe）：
      bin 文件夹）拖到压缩包里的 Install for larp-more-better.cmd 上即可。
   本 mod 挂钩的游戏版本仍是 GTA VI 1.0.2.1，与 larp-more-better v0.8.1 一致；
   Kerosene 可继续共存。
+
+其他 mod：
+  - VISE（VI Script Extender）：同样从 mods 文件夹加载 .asi / .dll，可与本 mod
+    同时安装；本 mod 只用自己的 4 个钩子，不依赖也不使用 VISE。
+  - kerosene-protagonist-extra：它的 Protagonist Mod 可用自带的 Vicky 脸/皮肤/
+    体型方案扮演 Vicky，并自行修复剧情换装。它与本 mod 的人物修正功能重叠——
+    请二选一（本 mod，或它的 Vicky 选项），同时安装请先实测。
+  - Modmee character editor（VISE 插件）：其编辑界面默认也是 F5，与本 mod 菜单
+    同键。若同时安装，请在 vicki-mod.ini 的 menu_key 或菜单的“菜单键”一行改键。
+
 0.10.0 恢复了换装 hook，并把 Kerosene 的换装结果合并到 Vicki 身上（见开头
   “Kerosene 服装更换兼容”）。0.10.4 起皮肤模块和每帧 MetaPed 诊断已整体移除。
 
@@ -216,6 +226,7 @@ Sweet-Victory/vicki-mod（Alpha 5.1），含来自 Darner 的移植代码
 0.10.8（安装加固）：钩子安装改为“全有或全无”。任何一个补丁中途失败，会把已写入的钩子按逆序写回并在游戏线程恢复前逐字节核对，因此安装失败不会留下半套钩子，游戏保持原样；日志会写明“已回滚并核对”，若回滚本身失败则明确提示“ROLLBACK FAILED … 重启游戏”。安装被拒绝后不会启动菜单（F5）和每帧逻辑。
 0.10.9（重构，无行为变化）：剧情服装合并的纯规则（sort_story、full_body、has_vicki_body、carries_vicki_body、story_gate、compose_story）移入新 crate vicki-logic（source/logic），可在本机直接 `cargo test -p vicki-logic` 跑 11 个单元测试，固定 0.10.2 的额外部件保留、0.10.5 的三件门槛拒绝与 0.10.7 的 Vicki 身体例外；DLL 调用同一套规则，行为、日志与导出表均不变。两份清单移至 source/logic/data/。
 0.10.10（新方向，Kerosene 式）：离线合成剧情服装的旧路线整体退役。游戏的服装（剧情服装、衣柜、商店、Kerosene）原样放行，由每帧的“人物修正”在活体 ped 上修好 Vicki 的人物类别：从她活体 ped 捕获的 30 个人物类别（身体、头部、面部、头发、眉毛、睫毛、发色……），每类一件；错件用游戏的 RemoveMetaPedItem 脱下，缺件用 BuildItemKey + DirectEquipItem 穿上，先加后删，头发永远不会掉光；alt/proxy 头发与胡须等额外发层只脱不补。玩家选的单件（理发发型、发色、妆容）会被保留而不再被回滚。纯规则在 vicki-logic（11 个主机测试）。旧合并代码、白名单与两份清单已删除。
+0.10.30（性能版，基于 0.10.29 迭代）：活体 MetaPed 外观按块读取（每次读取的 ReadProcessMemory 调用约减少 60%），且每帧只读一次，由自检、自愈、脸部锚点检查与人物修正复用；找游戏先问加载器（GetModuleHandleW），再回退到内存扫描；菜单线程每 4 帧轮询一次手柄并缓存游戏窗口句柄；settings::reload() 在 ini 修改时间与长度不变时跳过读取。
 0.10.29（低风险加固与清理）：排队的人物修正不再回退到游戏缓存的本地玩家指针（若 pass 运行前玩家已切到 Jason，该指针指向他的 ped）；日志头不再重复 mod 名；删除约 1600 行无用的 watch/datapatch/research 代码；主机测试 11 个；release 启用 strip = "symbols"。
 0.10.28（脸部快速恢复）：章节切换把 ped 穿成别人的整套 look 时，pass 不再等穿装波结束——Vicki 脸部锚点缺失就立刻运行，脸约 1 秒内弹回（原来要约 6 秒）。
 0.10.27（绝不碰其他角色）：自愈与自检只看本 lead 模型的 ped——玩家切到 Jason 时旧回退把杰森的 ped 喂了进来，Vicki 的脸/身体件被刷到他身上（用户报告的闪烁与模型错乱）。现在他的 ped 绝不会被碰。

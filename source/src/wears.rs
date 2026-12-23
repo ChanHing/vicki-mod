@@ -1913,7 +1913,7 @@ fn person_next(lead: &Lead, next: Option<std::time::Instant>, stage: Option<u8>)
 fn person_selftest(
     lead: &Lead,
     now: std::time::Instant,
-    live_now: &Option<(u64, Vec<crate::metaped::Comp>, Vec<Live>)>,
+    live_now: Option<&(u64, Vec<crate::metaped::Comp>, Vec<Live>)>,
     snapshot: Option<&Vec<KeptPiece>>,
 ) {
     if !settings::selftest() {
@@ -2169,13 +2169,8 @@ fn person_tick() {
         // 0.10.27: only a ped of this lead's own model (see the self-heal above): a ped
         // of another character (the player as Jason) is not the pass's business.
         let selftest_snapshot = lead.person.lock().ok().and_then(|p| p.clone());
-        let selftest_ped = lead.player_ped().and_then(|ped| {
-            crate::metaped::live(ped).map(|live| {
-                let pairs: Vec<Live> = live.iter().map(|c| (c.cat, c.item)).collect();
-                (ped, live, pairs)
-            })
-        });
-        person_selftest(lead, now, &selftest_ped, selftest_snapshot.as_ref());
+        // 0.10.30: reuse this tick's one live read (`live_now`): it is `player_ped()` too.
+        person_selftest(lead, now, live_now.as_ref(), selftest_snapshot.as_ref());
         // 0.10.25: self-heal. The pass otherwise only runs on a queued dress event; a whole
         // look that reaches the live MetaPed list without the dress hook (a script native,
         // Kerosene rebuilding the look) leaves the ped's face as another character's with
@@ -2184,15 +2179,10 @@ fn person_tick() {
         // The stale player-ped pointer of the game (`local_player`) is healed the same way:
         // a ped of the lead's model that lost its face gets Vicki's face back either way.
         if lead.reconcile.lock().map(|t| t.is_none()).unwrap_or(false) {
-            // 0.10.27: only a ped that is actually of this lead's model (the local player
-            // as Lucia/Vicki, or an abandoned ped of her model). Never another character's
-            // ped: when the player is Jason, `local_player` names his ped and the fallback
-            // used to feed it here, which put Vicki's face onto Jason (the flicker and the
-            // broken model the user saw when switching to him).
-            if let Some(ped) = lead.player_ped() {
-                if let Some(live) = crate::metaped::live(ped) {
-                let pairs: Vec<Live> = live.iter().map(|c| (c.cat, c.item)).collect();
-                if !logic::is_vicki_face(&pairs) {
+            // 0.10.30: reuse this tick's live read (`live_now`, from the same `player_ped()`).
+            if let Some((ped, _live, pairs)) = &live_now {
+                let ped = *ped;
+                if !logic::is_vicki_face(pairs) {
                     let quiet = lead.last_change.lock().ok().and_then(|at| *at).map_or(true, |at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(settings::pass_settle_ms()));
                     let due = match lead.self_heal.lock() {
                         Ok(h) => match h.as_ref() {
@@ -2225,7 +2215,6 @@ fn person_tick() {
                         ));
                     }
                 }
-                }
             }
         }
         // The queued pass, if due.
@@ -2253,6 +2242,12 @@ fn person_tick() {
         // A composed look is applied piece by piece. Adding Vicki's hair in the middle of
         // that burst is what left a half-applied hairstyle on the ped: wait for a quiet
         // moment (at most a second into the request) before touching the live look.
+        // 0.10.30: the pass reads the live look once (this tick's `live_now` when it is the
+        // same ped) and reuses it for the face-off check and the diff below.
+        let pass_live: Option<Vec<crate::metaped::Comp>> = resolved.and_then(|p| match &live_now {
+            Some((live_ped, live, _)) if *live_ped == p => Some(live.clone()),
+            _ => crate::metaped::live(p),
+        });
         let quiet = lead.last_change.lock().ok().and_then(|at| *at).map_or(true, |at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(settings::pass_settle_ms()));
         if !quiet && now.saturating_duration_since(started) < std::time::Duration::from_secs(1) {
             // 0.10.28: a face the game just swapped is not waited on. A chapter transition
@@ -2261,10 +2256,10 @@ fn person_tick() {
             // settle left that face up to ~6 s. When Vicki's face anchors are off the ped,
             // run now: the face snaps back in about a second, and the pass still only adds
             // the missing pieces (never the hair).
-            let face_off = resolved.map_or(false, |p| crate::metaped::live(p).map_or(false, |live| {
+            let face_off = pass_live.as_ref().map_or(false, |live| {
                 let pairs: Vec<Live> = live.iter().map(|c| (c.cat, c.item)).collect();
                 !logic::ANCHORS.iter().all(|a| pairs.contains(a))
-            }));
+            });
             if !face_off {
                 person_next(lead, Some(now + std::time::Duration::from_millis(100)), None);
                 continue;
@@ -2278,7 +2273,7 @@ fn person_tick() {
             }
             continue;
         };
-        let Some(live) = crate::metaped::live(ped) else {
+        let Some(live) = pass_live else {
             let done = now.saturating_duration_since(started) > std::time::Duration::from_secs(4);
             person_next(lead, if done { None } else { Some(now + std::time::Duration::from_millis(120)) }, None);
             if done {

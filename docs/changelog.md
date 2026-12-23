@@ -12,6 +12,32 @@ loading non-proxy DLLs after the GTA VI 1.0.2.1 image is mapped and before
 its code runs. `vicki-mod.dll` therefore works there with no renaming and no
 launcher toggle; Kerosene can stay installed.
 
+## 0.10.30
+
+Performance iteration on top of 0.10.29 (normal behaviour unchanged):
+
+- `metaped::live` reads a MetaPed look in blocks: all block pointers in one
+  read, each block's three entries (0x78 bytes) in one read, and a piece's item
+  + category (contiguous at +0x50/+0x54) in one 8-byte read — about 60% fewer
+  `ReadProcessMemory` calls per look than the old per-pointer / per-field reads.
+- `person_tick` reads the live look once per tick (`live_now`, from
+  `player_ped()`); the self-test, self-heal, face-off check and queued pass
+  reuse that read when they are about the same ped (was up to 5–6 full reads
+  per tick).
+- Starting game lookup asks the loader first: `GetModuleHandleW(
+  "game_scarlett_master.exe")` + PE header + hook-byte check; the address-space
+  scan stays as the fallback for a manually mapped image.
+- UI thread: the Xbox pad is polled every fourth frame (~64 ms) instead of
+  four XInput calls every 16 ms; the game window handle is cached and refreshed
+  at most once a second (or when `IsWindow` says it died) instead of running
+  `EnumWindows` every frame while the menu is open.
+- `settings::reload()` skips reading and parsing `vicki-mod.ini` when its
+  modification time and length are unchanged; the menu's own `save()` clears
+  the stamp so its writes are always read back.
+- 11 host tests, `cargo check` clean, DLL 578,048 B (stripped).
+- Docs: compatibility notes for VISE, kerosene-protagonist-extra (overlapping
+  Vicky provider) and Modmee character editor (F5 key clash).
+
 ## 0.10.29
 
 Low-risk hardening and cleanup (normal path unchanged):

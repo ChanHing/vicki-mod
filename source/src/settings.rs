@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -215,6 +216,9 @@ static SWAPPED: [AtomicBool; LEADS] = [AtomicBool::new(false), AtomicBool::new(f
 /// Held while the file is read or written, so that a read never puts back what the menu has
 /// just changed.
 static FILE: Mutex<()> = Mutex::new(());
+/// 0.10.30: the (modified, length) of the file last parsed, so the 500 ms poll does not re-read
+/// and re-parse an unchanged `vicki-mod.ini`. Cleared by `save()`.
+static LAST_META: Mutex<Option<(SystemTime, u64)>> = Mutex::new(None);
 
 /// The key that opens and closes the menu: F1 to F12, a letter, a digit, a numpad key, or a
 /// Windows virtual-key code (`menu_key = F8`, `menu_key = 0x77`). F5 unless the file says
@@ -508,6 +512,13 @@ pub fn reload() -> Option<String> {
     if !path.exists() {
         let _ = std::fs::write(&path, text_now());
     }
+    // 0.10.30: an unchanged file (same modification time and length) is not read or parsed
+    // again; editors and the menu's `save()` change it, which makes the next poll read it.
+    if let Some(stamp) = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok().map(|t| (t, m.len()))) {
+        if LAST_META.lock().map(|m| *m == Some(stamp)).unwrap_or(false) {
+            return None;
+        }
+    }
     let text = std::fs::read_to_string(&path).ok()?;
     // An editor that truncates the file before it writes it (Notepad and many others) can be
     // caught between the two. An empty read must not be taken as "a file without ini_version":
@@ -652,6 +663,13 @@ pub fn reload() -> Option<String> {
             save();
         }
     }
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if let Ok(modified) = meta.modified() {
+            if let Ok(mut m) = LAST_META.lock() {
+                *m = Some((modified, meta.len()));
+            }
+        }
+    }
     let after = summary();
     (after != before).then_some(after)
 }
@@ -723,7 +741,9 @@ pub fn set_restore(off: bool) {
 fn save() {
     let Some(path) = file() else { return };
     let tmp = path.with_extension("ini.new");
-    if std::fs::write(&tmp, text_now()).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
+    if std::fs::write(&tmp, text_now()).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+        if let Ok(mut m) = LAST_META.lock() {
+            *m = None;
+        }
     }
 }

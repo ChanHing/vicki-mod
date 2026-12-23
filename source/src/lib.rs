@@ -36,7 +36,7 @@ use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{HMODULE, SYSTEMTIME, TRUE};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::LibraryLoader::{
-    DisableThreadLibraryCalls, GetModuleFileNameW, GetProcAddress, LoadLibraryW,
+    DisableThreadLibraryCalls, GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LoadLibraryW,
 };
 use windows_sys::Win32::System::Memory::{
     MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
@@ -49,7 +49,7 @@ use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
 
 
-const VERSION: &str = "0.10.29";
+const VERSION: &str = "0.10.30";
 
 /// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;
@@ -350,8 +350,19 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
 /// Walks this process's memory for the start of a mapped image whose PE header is the game's.
 /// Headers are read with ReadProcessMemory, so a page that goes away meanwhile is only a failed
 /// read.
+///
+/// 0.10.30: first ask the loader for the game's own module (O(1), no memory scan). The scan is
+/// the fallback for a host that maps the image under another name or by hand.
 unsafe fn find_game() -> Option<usize> {
     let process = GetCurrentProcess();
+    let name: Vec<u16> = "game_scarlett_master.exe\0".encode_utf16().collect();
+    let module = unsafe { GetModuleHandleW(name.as_ptr()) };
+    if !module.is_null() {
+        let base = module as usize;
+        if is_game_header(process, base) && wears::code_ready(base) {
+            return Some(base);
+        }
+    }
     let mut addr = 0x10000usize;
     let mut info: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
     while addr < 0x7FFF_FFFF_0000 {

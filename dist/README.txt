@@ -1,4 +1,4 @@
-Vicki Mod 0.10.29 (alpha 5.1 + optimizations)
+Vicki Mod 0.10.30 (alpha 5.1 + optimizations)
 =========================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -180,6 +180,19 @@ larp-more-better (v0.8.1+, larp-launcher.exe + bin\larp.exe):
      "Install for larp-more-better.cmd" in this package.
   The game build this mod hooks is still GTA VI 1.0.2.1, which
   larp-more-better v0.8.1 targets as well; Kerosene can stay installed.
+
+Other mods:
+  - VISE (VI Script Extender): loads .asi / .dll mods from the mods folders
+    and runs alongside this mod; this mod keeps its own four hooks and does
+    not require or use VISE.
+  - kerosene-protagonist-extra: its Protagonist Mod can play Vicky with its
+    own face / skin / body-shape set and repairs story dress-ups itself. That
+    overlaps this mod's person pass — pick one Vicky provider (this mod, or
+    its Vicky option), or test the pair before relying on it.
+  - Modmee character editor (VISE plugin): its editor is on F5 by default, the
+    same key as this mod's menu. Rebind this mod's menu key (menu_key in
+    vicki-mod.ini or the Menu key row) if both are installed.
+
   Auto log summary (NEW in 0.10.1): extract-log.bat/ps1 now ends with an == auto summary ==
       section that says whether the hooks were placed, the transparency check, whether the
       wardrobe merge triggered, and a PASS/FAIL/WARN verdict, so a report can be judged before
@@ -251,6 +264,7 @@ the vicki-mod-opt project.
 0.10.7 (mask fix): a game/Kerosene-wardrobe outfit that already carries Vicki's own base body (e.g. a mask added to her look) is merged even with one or two garments and no full-body piece, so the mask and its other pieces show; the 3-garment minimum only applies to outfits built on Lucia's own body.
 0.10.8 (install hardening): hook placement is all-or-nothing: if one patch fails part-way, the hooks already written are rolled back newest-first and read back against stock before the game's threads resume, so a failed install leaves the game unchanged (the log says "rolled back and verified", or "ROLLBACK FAILED ... restart the game" if a restore itself failed); no menu or every-frame work starts after a refused install.
 0.10.9 (refactor, no behaviour change): the story-outfit merge rules (sort_story, full_body, has_vicki_body, carries_vicki_body, story_gate, compose_story) moved to the new vicki-logic crate (source/logic), unit-tested on the host with `cargo test -p vicki-logic` (11 tests covering the 0.10.2 nails, 0.10.5 three-garment refusal and 0.10.7 Vicki-body merge); the DLL calls the same rules and its behaviour, logs and exports are unchanged. The two piece lists now live in source/logic/data/.
+0.10.30 (performance, built on 0.10.29): the live MetaPed look is read in blocks (about 60% fewer ReadProcessMemory calls per look) and once per tick, reused by the self-test, self-heal, face-off check and pass; the game lookup asks the loader (GetModuleHandleW) before scanning memory; the menu thread polls the pad every fourth frame and caches the game window handle; settings::reload() skips an unchanged ini (mtime + length).
 0.10.29 (low-risk hardening + cleanup): the queued person pass no longer falls back to the game's cached local-player pointer (with the player switched to Jason before the pass ran, that pointer named his ped); the log header no longer repeats the mod name; ~1,600 lines of dead watch/datapatch/research code removed; 11 host tests; release builds with strip = "symbols".
 0.10.28 (fast face restore): when a chapter transition dresses the ped in another characters whole look, the pass no longer waits for the burst to settle - with Vicki face anchors off the ped it runs at once and the face snaps back in about a second (was ~6 s).
 0.10.27 (never touches another character): the self-heal and self-test only look at a ped of the leads own model - with the player switched to Jason the old fallback fed them his ped and Vicki face/body pieces were put onto it (the flicker and broken model reported). Now his ped is never touched.

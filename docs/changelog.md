@@ -1,7 +1,8 @@
 # vicki-mod-opt — release history
 
-Historical notes for the build. The current version is described in the
-[README](../README.md).
+Archive of all release notes for the build. The [README](../README.md) keeps
+only the latest release and its diff from the previous version; each new
+release moves the older notes here.
 
 ## Package compatibility: larp-more-better v0.8.1 (no DLL change)
 

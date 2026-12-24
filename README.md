@@ -13,18 +13,20 @@ series and artifact names:
 | Line | Host | Branch | Latest | Release / files |
 | --- | --- | --- | --- | --- |
 | VODKA / larp-more-better | VODKA, larp-more-better v0.8.1+ (Hustler) | `0.10.0` (same as `main`) | `0.10.32` | [v0.10.32](https://github.com/ChanHing/vicki-mod/releases/tag/v0.10.32) · `VickyMod-0.10.32-windows.zip` · `vicki-mod.dll` / `vicki-mod.ini` / `vicki-mod.log` |
-| LarpSandwich Native | LarpSandwich Native v0.1.3 – v0.1.9-beta (Hustler, game build 1.0.2.1) | `native` | `0.1.2-native` | [native-v0.1.2](https://github.com/ChanHing/vicki-mod/releases/tag/native-v0.1.2) · `VickyMod-Native-0.1.2-windows.zip` · `for-LarpSandwichNative/vicki-mod-native.dll` / `vicki-mod-native.ini` / `vicki-mod-native.log` |
+| LarpSandwich Native | LarpSandwich Native v0.1.3 – v0.1.9-beta, Anachronic v1.0.1 / v1.0.2 (Hustler, game build 1.0.2.1) | `native` | `0.1.3-native` | [native-v0.1.3](https://github.com/ChanHing/vicki-mod/releases/tag/native-v0.1.3) · `VickyMod-Native-0.1.3-windows.zip` · `for-LarpSandwichNative/vicki-mod-native.dll` / `vicki-mod-native.ini` / `vicki-mod-native.log` |
 
 - **VODKA / larp-more-better** is the line documented below: person pass,
   three-state wardrobe, pre-loaded looks, bounded model/ped wait, 4
   all-or-nothing hooks, hot config, stale `local_player` fallback. Runs
   alongside Kerosene.
-- **LarpSandwich Native** is a standalone `-native` line (no Kerosene):
-  new-game Vicki face fix (follows the rebuilt player ped via `hook_ped`
-  instead of the stale cached pointer, with a guard against abandoned
-  same-model peds), loading-screen pause excluded from the person-pass
-  timeout, upstream v0.1.6 → v0.1.9 source-checked. See the `native` branch
-  README and [docs/changelog.md](https://github.com/ChanHing/vicki-mod/blob/native/docs/changelog.md)
+- **LarpSandwich Native / Anachronic** is a standalone `-native` line (no
+  Kerosene): new-game Vicki face fix (follows the rebuilt player ped via
+  `hook_ped` instead of the stale cached pointer, with a guard against
+  abandoned same-model peds), loading-screen pause excluded from the person-pass
+  timeout, upstream v0.1.6 → v0.1.9 source-checked, and idempotent IAT refresh
+  for Anachronic's late-loaded `hustler_game.dll`. Both hosts use the same
+  `vicki-mod-native.dll` in `bin\mods`. See the `native` branch README and
+  [docs/changelog.md](https://github.com/ChanHing/vicki-mod/blob/native/docs/changelog.md)
   for details.
 
 ## Latest: 0.10.32

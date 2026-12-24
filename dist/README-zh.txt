@@ -1,4 +1,4 @@
-Vicki Mod Native 0.1.0-native 使用说明（中文，LarpSandwich Native / Hustler 版）
+Vicki Mod Native 0.1.1-native 使用说明（中文，LarpSandwich Native / Hustler 版）
 ================================================================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，Lucia 的动作、
@@ -10,14 +10,17 @@ Vicki Mod Native 0.1.0-native 使用说明（中文，LarpSandwich Native / Hust
   DLL       for-LarpSandwichNative\vicki-mod-native.dll
   配置      vicki-mod-native.ini   （与 DLL 同目录）
   日志      vicki-mod-native.log   （与 DLL 同目录）
-  压缩包    VickyMod-Native-0.1.0-windows.zip
+  压缩包    VickyMod-Native-0.1.1-windows.zip
 
-安装（LarpSandwich Native v0.1.3-beta+，Hustler 引擎，游戏版本 1.0.2.1）：
+安装（LarpSandwich Native v0.1.3-beta – v0.1.5-beta，Hustler 引擎，游戏版本 1.0.2.1）：
   1. 把 for-LarpSandwichNative\vicki-mod-native.dll 复制到 larp.exe 旁边的
-     bin\mods 文件夹，文件名保持 vicki-mod-native.dll（启动器的 MODS 页装的也是
-     这里）。不需要改名；不要设置 LARP_NO_MODS=1。
+     bin\mods 文件夹，文件名保持 vicki-mod-native.dll。不需要改名；不要设置
+     LARP_NO_MODS=1。
   2. 最快安装：把 LarpSandwich 文件夹（或含 larp.exe 的 bin 文件夹）拖到压缩包里的
-     “Install for LarpSandwich Native.cmd”上。
+     “Install for LarpSandwich Native.cmd”上。安装脚本复制到 bin\mods，larp.exe
+     始终加载这里（不经启动器直接运行也有效）。启动器的 Open Mods Folder 打开的是
+     LarpSandwich\mods，从启动器启动时也会通过 LARP_MODS_DIR 加载；两个文件夹里的
+     mod 都会显示在启动器 MODS 页。
   3. LarpSandwich 会在任何游戏代码运行前加载 mods\*.dll。它的 larp.exe 保留了游戏
      原始代码与地址，本 mod 的钩子和按模块列表找游戏的逻辑都能用。
   4. 该宿主用自己的输入层读键盘和手柄；菜单打开时本 mod 会从宿主输入层和游戏里
@@ -27,12 +30,22 @@ Vicki Mod Native 0.1.0-native 使用说明（中文，LarpSandwich Native / Hust
      F6 向日志写入一次只读状态快照。
 
 其他 mod：
-  - VISE 可同时安装；本 mod 只用自己的 4 个钩子，不依赖也不使用 VISE。
+  - VISE 可同时安装；本 mod 只用自己的 4 个钩子，不依赖也不使用 VISE。新版启动器
+    要求 VISE 以 xinput1_4.dll + vise_core.dll 放在 bin 里 larp.exe 旁（旧的
+    mods\vise_loader.dll 布局会被标为 WRONG FOLDER）。经该代理加载的模块同样会被
+    本 mod 的按键隐藏覆盖。
   - kerosene-protagonist-extra 的人物修正与本 mod 重叠，请二选一。
   - Modmee character editor（VISE 插件）默认也是 F5，请改其一。
   - Kerosene 可继续共存（不要在它的 Model Changer 里选 Vicki）。
 
-0.1.0-native 变更（首个 Native 版本，基于 VODKA/lmb 0.10.32）：
+0.1.1-native 相对 0.1.0-native 的变更：
+  - 已核对 LarpSandwich Native v0.1.5-beta：mod 加载器、larp.exe 布局、导入表、
+    Hustler 输入层和窗口热键均未变；新增的 Hustler 补丁（0x416323B 的 FOV 宽高比、
+    游戏优先级）与本 mod 钩子位无重叠。DLL 逻辑未变（仅版本号字符串不同）。
+  - 文档更新：两处 mod 文件夹（bin\mods 始终加载；从启动器启动时另加载
+    LarpSandwich\mods）以及 VISE 新的 bin\xinput1_4.dll 布局说明。
+
+0.1.0-native（首个 Native 版本，基于 VODKA/lmb 0.10.32）：
   - 在 larp.exe（原始游戏字节 + 末尾追加两节）上可按模块列表 + code_ready 找到游戏。
   - 菜单键隐藏改为覆盖所有已加载模块（含 Hustler 自己的输入层，跳过本 DLL；日志
     追加“(in N modules)”）。

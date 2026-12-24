@@ -5,6 +5,34 @@ The VODKA / larp-more-better line is separate: branch `0.10.0`, latest
 `0.10.32`, with its own full history (0.9.x – 0.10.32) in that branch's
 `docs/changelog.md`.
 
+## 0.1.1-native
+
+Compatibility refresh for LarpSandwich Native **v0.1.5-beta**; the DLL logic
+is unchanged from 0.1.0 (only the version string differs).
+
+- Checked upstream v0.1.5-beta (commit `b6d1064f`, after v0.1.4/v0.1.3): the
+  mod loader (`mods.rs`, `start.rs`), `larp.exe` construction
+  (`system/program.rs`, `system/imports.rs`), Hustler input layer
+  (`hustler-input`) and window hotkeys (`system/window.rs`) are unchanged, so
+  the game lookup, module-wide import redirection and `WH_GETMESSAGE` hook
+  still apply. v0.1.5's new Hustler patches (`FOV_ASPECT_CALL 0x416323B` in
+  `wide.rs`, `SetPriorityClass` for `LARP_GAME_PRIORITY` in `threads.rs`) do
+  not touch this mod's five hook sites (create player, apply outfit, build
+  ped, every-frame site/target).
+- Mod folders: `larp.exe` always loads `bin\mods`; the launcher additionally
+  passes `LARP_MODS_DIR` for `LarpSandwich\mods` (its **Open Mods Folder**
+  target). The installer keeps copying to `bin\mods`, which works with or
+  without the launcher. Docs updated.
+- VISE note: current launchers expect VISE as `xinput1_4.dll` +
+  `vise_core.dll` beside `larp.exe` in `bin\`; the old
+  `mods\vise_loader.dll` / `bin\vise\vise_core.dll` layout is flagged WRONG
+  FOLDER. Coexistence is unchanged: import redirection walks every loaded
+  module (skipping this DLL), which covers imports resolved through the
+  `xinput1_4.dll` proxy.
+- Version `0.1.1-native`, tag `native-v0.1.1`, zip
+  `VickyMod-Native-0.1.1-windows.zip`. Built and checked on this machine
+  (`cargo check` clean, 11 host tests pass).
+
 ## 0.1.0-native
 
 First release of the Native line, based on the VODKA/lmb 0.10.32 code:

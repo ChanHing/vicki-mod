@@ -1,8 +1,9 @@
 @echo off
 rem Installs Vicki Mod Native for LarpSandwich Native (Hustler): copies
-rem vicki-mod-native.dll into bin\mods beside larp.exe. Drag your LarpSandwich
-rem folder (the one with LarpSandwich.exe or bin\larp.exe) onto this script,
-rem or run it and paste the folder's path. Nothing else is changed.
+rem vicki-mod-native.dll into bin\mods beside larp.exe, which larp.exe always
+rem loads (with or without the launcher). Drag your LarpSandwich folder (the
+rem one with LarpSandwich.exe or bin\larp.exe) onto this script, or run it and
+rem paste the folder's path. Nothing else is changed.
 rem To remove the mod, delete that file again.
 setlocal
 set "MOD=vicki-mod-native.dll"

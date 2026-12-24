@@ -1,8 +1,8 @@
 # Vicki Mod Native
 
-Standalone build line for **LarpSandwich Native** (Hustler engine, v0.1.3-beta+,
-game build 1.0.2.1). Plays as Vicki (face, body, hair, outfits) while Lucia's
-voice, phone, story and cutscenes stay.
+Standalone build line for **LarpSandwich Native** (Hustler engine,
+**v0.1.5-beta** tested, game build 1.0.2.1). Plays as Vicki (face, body, hair,
+outfits) while Lucia's voice, phone, story and cutscenes stay.
 
 This is **not** the VODKA / larp-more-better line. That line lives on branch
 `0.10.0` (and `main`), its latest is `0.10.32`, and its files are
@@ -10,45 +10,49 @@ This is **not** the VODKA / larp-more-better line. That line lives on branch
 `vicki-mod.log`. This branch has its own version series (`*-native`), its own
 artifact names and its own notes:
 
-- zip `VickyMod-Native-0.1.0-windows.zip`
+- zip `VickyMod-Native-0.1.1-windows.zip`
 - DLL `for-LarpSandwichNative/vicki-mod-native.dll`
 - settings `vicki-mod-native.ini`, log `vicki-mod-native.log` (beside the DLL)
-- tag `native-v0.1.0`
+- tag `native-v0.1.1`
 
-## Latest: 0.1.0-native
+## Latest: 0.1.1-native
 
-Release: `VickyMod-Native-0.1.0-windows.zip` — `for-LarpSandwichNative/vicki-mod-native.dll`,
+Release: `VickyMod-Native-0.1.1-windows.zip` — `for-LarpSandwichNative/vicki-mod-native.dll`,
 `Install for LarpSandwich Native.cmd`, `README.txt`, `README-zh.txt`.
 
-### First Native release (based on VODKA/lmb 0.10.32)
+### Changes vs 0.1.0-native
 
-- **Game lookup** — LarpSandwich loads `bin\mods\*.dll` before any game code
-  runs, and its `larp.exe` is the game's original bytes plus two sections at
-  the end (original code, data and RVAs kept). The module-list + `code_ready`
-  lookup finds it; the file-name / PE-header fast path misses as expected.
-- **Input hidden while the menu is open** — Hustler's input layer
-  (`hustler_game.dll`) reads keyboard and pads through its own imports rather
-  than the game's, so `iat` redirects `GetAsyncKeyState`, `XInputGetState` and
-  `GetRawInputData` in **every** loaded module (this DLL's own imports
-  excepted; log adds `(in N modules)`).
-- **Host hotkeys kept out** — a `WH_GETMESSAGE` hook on the host's first thread
-  blanks key messages for the game window while the menu is open or for the
-  menu key itself, so Hustler's F5–F10 window hotkeys do not fire. The 300 ms
-  post-toggle suppression now follows the chosen menu key (was F5 only).
-- **Own module handle** — the menu window class and the picker's
-  `WH_MOUSE_LL` hook use this DLL's module handle (`GetModuleHandleExW` from an
-  address), not the host exe's.
-- **Same core as 0.10.32** — person pass, three-state wardrobe, pre-loaded
-  looks, bounded model/ped wait, resilient hooks, hot config, stale
-  `local_player()` fallback; details in [docs/changelog.md](docs/changelog.md).
+- **Verified against LarpSandwich Native v0.1.5-beta** (also covers
+  v0.1.3/v0.1.4). Upstream v0.1.5 changes the renderer, DLSS 5/openNR, game
+  priority, RTX 30 frame generation and the launcher; the mod loader
+  (`mods.rs`, `start.rs`), `larp.exe` layout (`system/program.rs`), import
+  table (`system/imports.rs`), Hustler input layer (`hustler-input`) and
+  window hotkeys (`system/window.rs`) are **unchanged**, and the new Hustler
+  patches (`FOV_ASPECT_CALL 0x416323B`, priority class) do not overlap this
+  mod's five hook sites. No DLL code change was needed beyond the version
+  string — the 0.1.0 compatibility work still applies.
+- **Mod folders** — `larp.exe` always loads `bin\mods\*.dll/.asi`, and when
+  started from the launcher also the folder in `LARP_MODS_DIR` (the
+  launcher's **Open Mods Folder** opens `LarpSandwich\mods`). The installer
+  keeps using `bin\mods` because it works both with and without the launcher;
+  files in either folder show up under the launcher's MODS tab.
+- **VISE layout note** — current launchers place VISE as `xinput1_4.dll` +
+  `vise_core.dll` beside `larp.exe` in `bin\` (older `mods\vise_loader.dll` /
+  `bin\vise\vise_core.dll` are reported as WRONG FOLDER). This mod still
+  coexists: input redirection patches imports of every loaded module,
+  including modules loaded through VISE's `xinput1_4.dll` proxy, and its own
+  imports are skipped so the menu reads real keys.
+- README / changelog / dist notes updated for v0.1.5-beta.
 
 ## Install
 
-- **LarpSandwich Native (Hustler, v0.1.3-beta+)**: copy
+- **LarpSandwich Native (Hustler, v0.1.3-beta – v0.1.5-beta)**: copy
   `for-LarpSandwichNative/vicki-mod-native.dll` into `bin\mods` beside
-  `larp.exe` (the launcher's MODS tab installs to the same place), or run
-  `Install for LarpSandwich Native.cmd`. No renaming; `LARP_NO_MODS=1` turns
-  mods off. Keep the name `vicki-mod-native.dll`.
+  `larp.exe`, or run `Install for LarpSandwich Native.cmd`. No renaming;
+  `LARP_NO_MODS=1` turns mods off. Keep the name `vicki-mod-native.dll`.
+  (`LarpSandwich\mods`, opened by the launcher's **Open Mods Folder**, also
+  loads when the game is started from the launcher; `bin\mods` is the one
+  that always works.)
 - Start the game as usual; press **F5** (rebindable: `menu_key` in
   `vicki-mod-native.ini` or the **Menu key** row) to open the menu; **F6**
   writes a read-only state snapshot to the log.

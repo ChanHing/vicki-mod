@@ -1,4 +1,4 @@
-Vicki Mod Native 0.1.0-native (LarpSandwich Native / Hustler build)
+Vicki Mod Native 0.1.1-native (LarpSandwich Native / Hustler build)
 ====================================================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -12,14 +12,19 @@ This is a separate build line from VODKA / larp-more-better. Its names:
   DLL       for-LarpSandwichNative\vicki-mod-native.dll
   settings  vicki-mod-native.ini   (beside the DLL)
   log       vicki-mod-native.log   (beside the DLL)
-  zip       VickyMod-Native-0.1.0-windows.zip
+  zip       VickyMod-Native-0.1.1-windows.zip
 
-Install (LarpSandwich Native v0.1.3-beta+, Hustler engine, game build 1.0.2.1):
+Install (LarpSandwich Native v0.1.3-beta - v0.1.5-beta, Hustler engine, game
+build 1.0.2.1):
   1. Copy for-LarpSandwichNative\vicki-mod-native.dll into bin\mods beside
-     larp.exe, keeping the name vicki-mod-native.dll. The launcher's MODS tab
-     installs to the same place. No renaming; do not set LARP_NO_MODS=1.
+     larp.exe, keeping the name vicki-mod-native.dll. No renaming; do not set
+     LARP_NO_MODS=1.
   2. Quick install: drag your LarpSandwich folder (or its bin folder with
      larp.exe) onto "Install for LarpSandwich Native.cmd" in this package.
+     It copies to bin\mods, which larp.exe always loads (also without the
+     launcher). The launcher's Open Mods Folder opens LarpSandwich\mods,
+     which is loaded too when the game is started from the launcher
+     (LARP_MODS_DIR). Files in either folder are listed on the MODS tab.
   3. LarpSandwich loads every mods\*.dll before any game code runs. Its larp.exe
      keeps the game's original code and addresses, so the mod's hooks and its
      module-list game lookup work there.
@@ -32,13 +37,23 @@ Install (LarpSandwich Native v0.1.3-beta+, Hustler engine, game build 1.0.2.1):
 
 Other mods:
   - VISE runs alongside; this mod keeps its own four hooks and does not require
-    or use VISE.
+    or use VISE. Current launchers want VISE as xinput1_4.dll + vise_core.dll
+    beside larp.exe in bin\ (older mods\vise_loader.dll is flagged WRONG
+    FOLDER). Input hiding covers modules that come through that proxy too.
   - kerosene-protagonist-extra overlaps this mod's face/body work: pick one
     Vicky provider.
   - Modmee character editor (VISE plugin) also uses F5: rebind one of them.
   - Kerosene can stay installed (do not pick Vicki in its Model Changer).
 
-Changes in 0.1.0-native (first Native release, based on VODKA/lmb 0.10.32):
+Changes in 0.1.1-native vs 0.1.0-native:
+  - Checked against LarpSandwich Native v0.1.5-beta: mod loader, larp.exe
+    layout, imports, Hustler input and window hotkeys are unchanged; new
+    Hustler patches (FOV aspect at 0x416323B, game priority) do not touch this
+    mod's hook sites. DLL logic unchanged (version string only).
+  - Notes updated for the two mod folders (bin\mods always; LarpSandwich\mods
+    when started from the launcher) and VISE's new bin\xinput1_4.dll layout.
+
+0.1.0-native (first Native release, based on VODKA/lmb 0.10.32):
   - Game lookup works on larp.exe (original game bytes + two appended sections;
     module list + code_ready).
   - Menu-key hiding patches the imports of every loaded module (Hustler's own

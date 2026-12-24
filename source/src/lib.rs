@@ -1,14 +1,13 @@
-//! The Vicki Mod, a standalone DLL: it loads into the
-//! runtime (Darner or larp/CNF), finds the game's image in memory, places its hooks ("a lead
-//! wears", `wears`), reads its settings from `vicki-mod.ini` (`settings`), and has a
-//! menu on F5 (`ui`, with `iat` hiding its keys from the game while it is open).
+//! Vicki Mod Native, a standalone DLL for LarpSandwich Native (Hustler engine): loads from
+//! `bin\mods` before any game code runs, finds the game's image in memory (the original game
+//! code inside the host's `larp.exe`), places its hooks ("a lead wears", `wears`), reads its
+//! settings from `vicki-mod-native.ini` (`settings`), and has a menu on F5 (`ui`, with `iat`
+//! hiding its keys from the host's input and the game while it is open).
 //!
-//! Two ways in:
-//! - as `winmm.dll` beside the runtime's exe (both darner.exe and larp.exe import winmm.dll):
-//!   every winmm export is passed on to Windows' own winmm.dll (`exports`);
-//! - from Darner's `mods` folder (any name): the exports are then unused.
+//! This is its own build line, separate from the VODKA / larp-more-better line (branch
+//! `0.10.0`): its version carries `-native` and its files are named `vicki-mod-native.*`.
 //!
-//! The log is `vicki-mod.log` beside this DLL.
+//! The log is `vicki-mod-native.log` beside this DLL.
 
 #![allow(non_snake_case, static_mut_refs, clippy::missing_safety_doc)]
 
@@ -29,6 +28,7 @@ use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -36,7 +36,9 @@ use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{CloseHandle, HMODULE, INVALID_HANDLE_VALUE, SYSTEMTIME, TRUE};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::LibraryLoader::{
-    DisableThreadLibraryCalls, GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LoadLibraryW,
+    DisableThreadLibraryCalls, GetModuleFileNameW, GetModuleHandleExW, GetModuleHandleW,
+    GetProcAddress, LoadLibraryW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
 };
 use windows_sys::Win32::System::Memory::{
     MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
@@ -46,12 +48,18 @@ use windows_sys::Win32::System::SystemInformation::{
     SYSTEM_INFO,
 };
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
-use windows_sys::Win32::System::Threading::{CreateThread, GetCurrentProcess, GetCurrentProcessId};
+use windows_sys::Win32::System::Threading::{
+    CreateThread, GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId,
+};
 
 
-const VERSION: &str = "0.10.32";
+const VERSION: &str = "0.1.0-native";
 
-/// The log grows to at most this much before it is rolled over to `vicki-mod.log.1`.
+/// The Native build's own file names beside the DLL (kept apart from the VODKA/lmb line).
+pub(crate) const INI_FILE: &str = "vicki-mod-native.ini";
+pub(crate) const LOG_FILE: &str = "vicki-mod-native.log";
+
+/// The log grows to at most this much before it is rolled over to `vicki-mod-native.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;
 
 /// The game this is for: game_scarlett_master.exe of the Xbox version 1.0.2.1, by its PE header.
@@ -63,10 +71,43 @@ const GAME_SIZE_OF_IMAGE: u32 = 0x0B06_D000;
 pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static mut AS_PROXY: bool = false;
 
+/// The thread that loaded this DLL (the host's first thread, where its window messages run).
+/// Kept for LarpSandwich Native, whose window procedure reads its hotkeys from window messages.
+static HOST_THREAD: AtomicU32 = AtomicU32::new(0);
+
+/// This DLL's module handle (also what Windows hooks made from here need).
+pub(crate) fn own_module() -> HMODULE {
+    let mut module: HMODULE = std::ptr::null_mut();
+    unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            own_module as *const () as *const u16,
+            &mut module,
+        );
+    }
+    module
+}
+
+/// The thread that loaded this DLL, 0 if not known yet.
+pub(crate) fn host_thread() -> u32 {
+    HOST_THREAD.load(AtomicOrdering::Relaxed)
+}
+
+/// LarpSandwich Native (Hustler): its game image is `larp.exe`, built from the game's own
+/// bytes with two sections added and the original code and places kept, and its input layer
+/// (`hustler_game.dll`) reads keys and pads itself instead of through the game's import table.
+pub(crate) fn is_hustler() -> bool {
+    let name: Vec<u16> = "hustler_game.dll\0".encode_utf16().collect();
+    !unsafe { GetModuleHandleW(name.as_ptr()) }.is_null()
+}
+
 #[no_mangle]
 pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> BOOL {
     if reason == DLL_PROCESS_ATTACH {
         DisableThreadLibraryCalls(module);
+        if HOST_THREAD.load(AtomicOrdering::Relaxed) == 0 {
+            HOST_THREAD.store(GetCurrentThreadId(), AtomicOrdering::Relaxed);
+        }
         let path = module_path(module);
         let as_proxy = path
             .file_name()
@@ -145,7 +186,7 @@ fn header(host: &str) -> String {
     let ok = unsafe { GlobalMemoryStatusEx(&mut mem) } != 0;
     let ram = if ok { format!("; {} GiB of RAM", mem.ullTotalPhys / (1 << 30)) } else { String::new() };
     format!(
-        "Vicki Mod {VERSION}\nhost: {host} (pid {})\nmachine: {} logical{}\n\
+        "Vicki Mod Native {VERSION}\nhost: {host} (pid {})\nmachine: {} logical{}\n\
          log: lines buffered and written in batches; rolled over at {} bytes\n\n",
         unsafe { GetCurrentProcessId() },
         sys.dwNumberOfProcessors,
@@ -254,7 +295,7 @@ fn flush_log() {
             Some(f) => f.try_clone().ok(),
             None => {
                 let host = module_path(std::ptr::null_mut()).display().to_string();
-                open_log(&path.with_file_name("vicki-mod.log"), &host)
+                open_log(&path.with_file_name(LOG_FILE), &host)
             }
         }
     };
@@ -271,7 +312,7 @@ fn flush_log() {
         state.written += grew;
         state.last_flush = Some(Instant::now());
         if state.written > LOG_LIMIT {
-            let log_path = path.with_file_name("vicki-mod.log");
+            let log_path = path.with_file_name(LOG_FILE);
             let old = log_path.with_extension("log.1");
             let _ = std::fs::remove_file(&old);
             let _ = std::fs::rename(&log_path, &old);
@@ -297,7 +338,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         "from a mods folder".to_string()
     };
     log_part(Part::Mod, &format!(
-        "Vicki Mod {VERSION} loaded {how}; host {} (pid {})",
+        "Vicki Mod Native {VERSION} loaded {how}; host {} (pid {})",
         host.display(),
         GetCurrentProcessId()
     ));
@@ -319,7 +360,11 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         log_part(Part::Mod, "game NOT found within five minutes (another game version?): the mod stays off");
         return 0;
     }
-    log_part(Part::Mod, &format!("game found at 0x{game:X} (game_scarlett_master.exe 1.0.2.1)"));
+    if is_hustler() {
+        log_part(Part::Mod, &format!("game found at 0x{game:X} (larp.exe, LarpSandwich Native; the game's 1.0.2.1 code and places are kept)"));
+    } else {
+        log_part(Part::Mod, &format!("game found at 0x{game:X} (game_scarlett_master.exe 1.0.2.1)"));
+    }
     if let Some(line) = settings::reload() {
         log_part(Part::Settings, &line);
     }
@@ -370,7 +415,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
 /// The bases of the modules the loader has in this process (Toolhelp snapshot). Under VODKA
 /// the game image is a renamed module (`larp-image-<hash>.dll`), so it cannot be asked for by
 /// the game's file name; it is still on this list.
-unsafe fn module_bases() -> Vec<usize> {
+pub(crate) unsafe fn module_bases() -> Vec<usize> {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W,
         TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32,

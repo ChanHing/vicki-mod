@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Vicky mod DLL for Windows, from macOS (or any Unix with zig).
+# Builds the Vicky Mod Native DLL for Windows, from macOS (or any Unix with zig).
 #
 # The mod is a Windows DLL, but the toolchain here is a Mac one:
 #   cargo-zigbuild + zig act as the cross linker (lld-link), because a
@@ -17,7 +17,7 @@ ZIG=${CARGO_ZIGBUILD_ZIG:-zig}
 rustup target add x86_64-pc-windows-gnu >/dev/null 2>&1 || true
 (cd "$SRC" && PATH="$(dirname "$ZIG"):$PATH" cargo zigbuild --release --target x86_64-pc-windows-gnu)
 DLL="$SRC/target/x86_64-pc-windows-gnu/release/vicki_mod.dll"
-mkdir -p dist/for-Darner dist/for-CNF
-cp "$DLL" dist/for-Darner/vicki-mod.dll
-cp "$DLL" dist/for-CNF/winmm.dll
-echo "built: dist/for-Darner/vicki-mod.dll, dist/for-CNF/winmm.dll"
+# Native build line: only LarpSandwich Native (Hustler) loads `bin\mods\*.dll` directly.
+mkdir -p dist/for-LarpSandwichNative
+cp "$DLL" dist/for-LarpSandwichNative/vicki-mod-native.dll
+echo "built: dist/for-LarpSandwichNative/vicki-mod-native.dll"

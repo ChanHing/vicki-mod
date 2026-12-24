@@ -1,4 +1,4 @@
-//! The mod's settings: `vicki-mod.ini` beside the DLL, read again every second while the game
+//! The mod's settings: `vicki-mod-native.ini` beside the DLL, read again every second while the game
 //! runs, and set from the F5 menu (which writes the file). For each of the two leads: which
 //! character's look they wear, and which of that character's looks.
 
@@ -410,7 +410,7 @@ pub fn model_wait_ms() -> u64 {
 const INI_VERSION: u32 = 9;
 
 const HEAD: &str = "\
-; The Vicki Mod. Read again while the game runs: a saved change takes effect in about a second,
+; The Vicki Mod Native. Read again while the game runs: a saved change takes effect in about a second,
 ; no restart. Save from one place at a time — the F5 menu writes this file too, so a change left
 ; unsaved in an editor is overwritten by the menu.
 ; F5 in the game opens the menu, where all of these are set; its changes are written here.
@@ -446,7 +446,7 @@ const HEAD: &str = "\
 ";
 
 pub fn file() -> Option<PathBuf> {
-    crate::SELF_PATH.get().map(|p| p.with_file_name("vicki-mod.ini"))
+    crate::SELF_PATH.get().map(|p| p.with_file_name(crate::INI_FILE))
 }
 
 fn text_now() -> String {

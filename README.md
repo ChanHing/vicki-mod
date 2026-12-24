@@ -1,77 +1,64 @@
-# vicki-mod-opt
+# Vicki Mod Native
 
-Optimization build of [Sweet-Victory/vicki-mod](https://github.com/Sweet-Victory/vicki-mod),
-based on upstream **Alpha 5.1**, following the engineering practices of
-[larpcity/larp](https://github.com/larpcity/larp). Plays as Vicki (face, body,
-hair, outfits) while Lucia's voice, phone, story and cutscenes stay.
+Standalone build line for **LarpSandwich Native** (Hustler engine, v0.1.3-beta+,
+game build 1.0.2.1). Plays as Vicki (face, body, hair, outfits) while Lucia's
+voice, phone, story and cutscenes stay.
 
-## Latest: 0.10.32
+This is **not** the VODKA / larp-more-better line. That line lives on branch
+`0.10.0` (and `main`), its latest is `0.10.32`, and its files are
+`VickyMod-0.10.32-windows.zip`, `vicki-mod.dll`, `vicki-mod.ini`,
+`vicki-mod.log`. This branch has its own version series (`*-native`), its own
+artifact names and its own notes:
 
-Release: `VickyMod-0.10.32-windows.zip` — `for-Darner/vicki-mod.dll`,
-`for-CNF/winmm.dll`, `Install for VODKA.cmd`, `Install for larp-more-better.cmd`,
-`README.txt`, `README-zh.txt`.
+- zip `VickyMod-Native-0.1.0-windows.zip`
+- DLL `for-LarpSandwichNative/vicki-mod-native.dll`
+- settings `vicki-mod-native.ini`, log `vicki-mod-native.log` (beside the DLL)
+- tag `native-v0.1.0`
 
-### Changes vs 0.10.31
+## Latest: 0.1.0-native
 
-- **Stale local-player pointer (transferred saves / Kerosene rebuilds).** After a
-  save is imported or transferred, the game's cached `local_player()` pointer can
-  name a ped that is not of Lucia's model. The mod used to wait 3000 ms for
-  "the local player ped to be one of Lucia's model" and give up, leaving the
-  game's own look. Each lead now remembers the ped of its model last seen by the
-  dress hook (same `of_lead_model` check as before, never another model's ped;
-  refreshed on every dress event, cleared on a new session) and `player_ped()`
-  falls back to it while `local_player()` disagrees.
-- **0.10.31 (in the same release).** VODKA maps the game image as a renamed
-  module (`larp-image-<hash>.dll`), so `GetModuleHandleW("game_scarlett_master.exe")`
-  missed and the mod stayed off (no F5 menu). `find_game()` now also walks the
-  loader's module list (Toolhelp) and accepts the game by `wears::code_ready`;
-  the log flushes every 250 ms and a 10 s line marks a lookup still running.
-  Under VODKA set `menu_key = Home` in `vicki-mod.ini` (VODKA keeps F5–F10).
-- Note: a save transferred from another setup can carry a look with no head or
-  body (invisible Lucia). Kerosene's Restore Character / failsafe repairs it —
-  save again right after `Lucia restored: head, body ok`.
+Release: `VickyMod-Native-0.1.0-windows.zip` — `for-LarpSandwichNative/vicki-mod-native.dll`,
+`Install for LarpSandwich Native.cmd`, `README.txt`, `README-zh.txt`.
 
-> README keeps only the latest release and its diff from the previous version.
-> Every older version (0.9.x – 0.10.31) is archived in
-> [docs/changelog.md](docs/changelog.md).
+### First Native release (based on VODKA/lmb 0.10.32)
+
+- **Game lookup** — LarpSandwich loads `bin\mods\*.dll` before any game code
+  runs, and its `larp.exe` is the game's original bytes plus two sections at
+  the end (original code, data and RVAs kept). The module-list + `code_ready`
+  lookup finds it; the file-name / PE-header fast path misses as expected.
+- **Input hidden while the menu is open** — Hustler's input layer
+  (`hustler_game.dll`) reads keyboard and pads through its own imports rather
+  than the game's, so `iat` redirects `GetAsyncKeyState`, `XInputGetState` and
+  `GetRawInputData` in **every** loaded module (this DLL's own imports
+  excepted; log adds `(in N modules)`).
+- **Host hotkeys kept out** — a `WH_GETMESSAGE` hook on the host's first thread
+  blanks key messages for the game window while the menu is open or for the
+  menu key itself, so Hustler's F5–F10 window hotkeys do not fire. The 300 ms
+  post-toggle suppression now follows the chosen menu key (was F5 only).
+- **Own module handle** — the menu window class and the picker's
+  `WH_MOUSE_LL` hook use this DLL's module handle (`GetModuleHandleExW` from an
+  address), not the host exe's.
+- **Same core as 0.10.32** — person pass, three-state wardrobe, pre-loaded
+  looks, bounded model/ped wait, resilient hooks, hot config, stale
+  `local_player()` fallback; details in [docs/changelog.md](docs/changelog.md).
 
 ## Install
 
-- **VODKA**: copy `for-Darner/vicki-mod.dll` into the `mods` folder beside
-  `vodka.exe` (launcher → **Mods → Open folder**), enable it, start the game.
-  No renaming to `winmm.dll` is needed. Runs alongside Kerosene.
-- **larp-more-better v0.8.1+**: copy `for-Darner/vicki-mod.dll` into the `mods`
-  folder next to `larp-launcher.exe` (or run `Install for larp-more-better.cmd`).
-  Runs alongside Kerosene.
-- `vicki-mod.ini` and `vicki-mod.log` are written beside the DLL (the log rolls
-  over at 2 MiB). Open the menu with F5 (rebindable: `menu_key` in the ini or the
-  **Menu key** row); F6 writes a read-only state snapshot to the log.
-- **Other mods**: VISE runs alongside fine. Modmee's editor also uses F5 —
-  rebind one of them. `kerosene-protagonist-extra`'s Protagonist Mod overlaps
-  this mod's face/body work — use one Vicky provider or test the pair first.
+- **LarpSandwich Native (Hustler, v0.1.3-beta+)**: copy
+  `for-LarpSandwichNative/vicki-mod-native.dll` into `bin\mods` beside
+  `larp.exe` (the launcher's MODS tab installs to the same place), or run
+  `Install for LarpSandwich Native.cmd`. No renaming; `LARP_NO_MODS=1` turns
+  mods off. Keep the name `vicki-mod-native.dll`.
+- Start the game as usual; press **F5** (rebindable: `menu_key` in
+  `vicki-mod-native.ini` or the **Menu key** row) to open the menu; **F6**
+  writes a read-only state snapshot to the log.
+- `vicki-mod-native.ini` and `vicki-mod-native.log` are written beside the DLL
+  (`bin\mods`); the log rolls over at 2 MiB.
+- **Other mods**: VISE runs alongside. `kerosene-protagonist-extra` overlaps
+  this mod's face/body work — use one Vicky provider. Modmee's editor also uses
+  F5 — rebind one of them. Kerosene can stay installed.
 - Full usage: [dist/README.txt](dist/README.txt) (English),
   [dist/README-zh.txt](dist/README-zh.txt) (中文).
-
-## Features
-
-- **Person pass** — the game's own outfits (story costumes, wardrobe, shops,
-  Kerosene) pass through untouched; the every-frame hook fixes Vicki's face and
-  body categories on the live MetaPed ped (28 pieces), one piece per category,
-  additions before removals. Head and hair stay fully with the game / Kerosene /
-  the player.
-- **Three-state wardrobe (`Off` / `Auto` / `On`, default `Auto`)** — `Auto` lets
-  the game/Kerosene dress her while the person pass keeps her face and body.
-- **Pre-load** — every look is loaded once when the character is taken, so
-  switching looks is a pointer swap (no disk read on the game thread).
-- **Bounded model/ped wait** — `model_wait_ms` (default 3000, 0 disables):
-  models or peds still streaming in are waited for on the frame hook, with
-  revocable redirect rules (generation-checked) and a fallback to the own look.
-- **Safe hooks & hot config** — 4 hooks placed all-or-nothing with rollback and
-  read-back; `vicki-mod.ini` hot-reloads and skips unchanged files; log lines
-  carry `[tag]` partitions; 11 host tests in `source/logic` (`vicki-logic`).
-- **Removed**: body-shape/height/muscle sliders (Kerosene Body Shape owns them),
-  skin/tattoo routes, offline story-outfit merge, watchdog — details in the
-  changelog.
 
 ## Build
 
@@ -79,20 +66,14 @@ Release: `VickyMod-0.10.32-windows.zip` — `for-Darner/vicki-mod.dll`,
 scripts/build.sh    # cargo-zigbuild + zig (cross linker, windows-gnu target)
 ```
 
+Output: `dist/for-LarpSandwichNative/vicki-mod-native.dll`.
 Source is in `source/`. Tests: `cd source && cargo test -p vicki-logic`.
 
 ## Documentation
 
-- [docs/changelog.md](docs/changelog.md) — full archive of release notes
-  (0.9.x – 0.10.32), removed features and earlier history
-- [docs/story-dresses-and-wardrobe.md](docs/story-dresses-and-wardrobe.md) — the
-  three-state wardrobe, why `Auto` is the default, chapter-1 yacht bug, what to
-  check in the log
-- [docs/body-shape-research.md](docs/body-shape-research.md) — Kerosene
-  body-control mechanism and port research
-- [docs/skin-routes.md](docs/skin-routes.md), [docs/optimization-from-mandy-mod.md](docs/optimization-from-mandy-mod.md),
-  [docs/optimization-directions-0.9.md](docs/optimization-directions-0.9.md),
-  [docs/optimization-directions.md](docs/optimization-directions.md) — historical notes
+- [docs/changelog.md](docs/changelog.md) — Native line release history
+- VODKA / larp-more-better line: branch `0.10.0` (its `docs/changelog.md` has
+  the full 0.9.x – 0.10.32 history)
 
 ## Licence
 

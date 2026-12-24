@@ -26,7 +26,6 @@ use windows_sys::Win32::Graphics::Gdi::{
     FillRect, GetTextExtentPoint32W, HDC, InvalidateRect, PAINTSTRUCT, PS_SOLID, RoundRect, SelectObject, SetBkMode,
     SRCCOPY, SetPixelV, SetTextColor, SetWindowRgn, TextOutW, TRANSPARENT,
 };
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_BACK, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
@@ -40,7 +39,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowThreadProcessId, HWND_TOPMOST, IsWindow, IsWindowVisible, LWA_ALPHA, MSG, MSLLHOOKSTRUCT,
     MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT, RegisterClassW, SW_HIDE, SWP_NOACTIVATE,
     SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage,
-    UnhookWindowsHookEx, WH_MOUSE_LL, WM_MOUSEWHEEL, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    UnhookWindowsHookEx, WH_GETMESSAGE, WH_MOUSE_LL, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_MOUSEWHEEL, WM_NULL,
+    WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
@@ -749,6 +749,33 @@ unsafe extern "system" fn mouse_seen(code: i32, wparam: WPARAM, lparam: LPARAM) 
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
 
+/// LarpSandwich Native reads its hotkeys (F5/F6/F7/F8/F9/F10, the aim brackets) from the game
+/// window's messages. While the menu is open, and for the menu key itself, a key message is
+/// emptied before the window procedure sees it, so the menu has the keys to itself.
+unsafe extern "system" fn host_key_seen(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 && wparam as u32 == PM_REMOVE {
+        let msg = lparam as *mut MSG;
+        if !msg.is_null() {
+            let message = unsafe { (*msg).message };
+            if message == WM_KEYDOWN || message == WM_KEYUP || message == WM_CHAR {
+                let key = unsafe { (*msg).wParam } as i32;
+                let menu = i32::from(settings::menu_key());
+                let ours = is_open()
+                    || key == menu
+                    || (message == WM_CHAR && (0x41..=0x5A).contains(&menu) && key == menu + 32);
+                if ours {
+                    unsafe {
+                        (*msg).message = WM_NULL;
+                        (*msg).wParam = 0;
+                        (*msg).lParam = 0;
+                    }
+                }
+            }
+        }
+    }
+    unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
+}
+
 /// The game's window: the largest visible top-level window of this process that is not ours.
 fn game_window() -> HWND {
     struct Find {
@@ -792,12 +819,12 @@ pub fn run() {
     let class = wide("VickiModMenu\0");
     let wc = WNDCLASSW {
         lpfnWndProc: Some(wndproc),
-        hInstance: unsafe { GetModuleHandleW(std::ptr::null()) },
+        hInstance: crate::own_module(),
         lpszClassName: class.as_ptr(),
         ..unsafe { std::mem::zeroed() }
     };
     unsafe { RegisterClassW(&wc) };
-    let title = wide("The Vicki Mod\0");
+    let title = wide("Vicki Mod Native\0");
     let hwnd = unsafe {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -841,6 +868,8 @@ pub fn run() {
     let mut shown = false;
     let mut frame = 0u64;
     let mut wheel_hook: *mut core::ffi::c_void = std::ptr::null_mut();
+    // LarpSandwich Native: the game window thread's key messages, kept from the host's hotkeys.
+    let mut host_hook_tried = false;
     // The height the window's round corners were last cut for.
     let mut cut_for = 0;
     // 0.10.30: the game window is looked up at most once a second, or when its handle dies.
@@ -848,6 +877,18 @@ pub fn run() {
     let mut game_checked = 0u64;
     loop {
         frame += 1;
+        if !host_hook_tried && crate::is_hustler() {
+            host_hook_tried = true;
+            let host_hook = unsafe { SetWindowsHookExW(WH_GETMESSAGE, Some(host_key_seen), crate::own_module(), crate::host_thread()) };
+            crate::log_part(
+                crate::Part::Mod,
+                if host_hook.is_null() {
+                    "host LarpSandwich Native: its window hotkeys could not be kept out (menu keys are still hidden from its input)"
+                } else {
+                    "host LarpSandwich Native: its window hotkeys are kept out while the menu is open or its menu key is pressed"
+                },
+            );
+        }
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         while unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
             unsafe {
@@ -952,12 +993,9 @@ pub fn run() {
                 dirty = true;
             }
         } else if toggle {
-            // Hide F5 from the game for 300 ms so the WorldSmith trainer's camera
-            // toggle does not see the key press that opens (or closes) the menu. Only while F5 is
-            // the menu key: a key of one's own is the cleaner fix, and this is only for F5.
-            if settings::menu_key() == 0x74 {
-                crate::iat::suppress_f5();
-            }
+            // Hide the menu key for 300 ms so a trainer's or host's binding of it does not
+            // see the key press that opens (or closes) the menu.
+            crate::iat::suppress_menu_key();
             let open = !OPEN.load(Relaxed);
             OPEN.store(open, Relaxed);
             PICK.store(0, Relaxed);
@@ -1070,7 +1108,7 @@ pub fn run() {
         }
         // The wheel is ours only while the picker is open.
         if picking() && wheel_hook.is_null() {
-            wheel_hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_seen), GetModuleHandleW(std::ptr::null()), 0) };
+            wheel_hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_seen), crate::own_module(), 0) };
         } else if !picking() && !wheel_hook.is_null() {
             unsafe { UnhookWindowsHookEx(wheel_hook) };
             wheel_hook = std::ptr::null_mut();

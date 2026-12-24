@@ -1,11 +1,16 @@
 //! While the menu is open, the game must not see the keys and buttons that drive it. Both
 //! runtimes read the keyboard with `GetAsyncKeyState` (Darner also with raw input) and Xbox pads
-//! with `XInputGetState`, through their exe's import table; those entries are pointed at ours,
-//! which ask the real functions and hide the menu's keys while it is open. (A pad read another
-//! way, such as larp's SDL for PlayStation pads, is not hidden.)
+//! with `XInputGetState`, through the import tables of the modules that read them; those entries
+//! are pointed at ours, which ask the real functions and hide the menu's keys while it is open.
+//! (A pad read another way, such as larp's SDL for PlayStation pads, is not hidden.)
+//!
+//! 0.10.33: every module of the process is patched, not only its exe. LarpSandwich Native's
+//! input layer (`hustler_game.dll`) reads keys and pads through its own imports rather than the
+//! game's, so its entries are pointed at ours too; this DLL's own entries are left alone so the
+//! menu keeps reading the real keys.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
@@ -15,15 +20,17 @@ static REAL_ASYNC: AtomicUsize = AtomicUsize::new(0);
 static REAL_XINPUT: AtomicUsize = AtomicUsize::new(0);
 static REAL_RAW: AtomicUsize = AtomicUsize::new(0);
 
-/// When the UI thread detects F5 being pressed, it sets this to `now + 300 ms` so that
-/// the game's own `GetAsyncKeyState` calls in the next few frames also read F5 as up —
-/// the WorldSmith trainer binds F5 to a camera toggle, and without this window the key
-/// press that opens the menu leaks through before `is_open()` becomes true.
-static SUPPRESS_F5_UNTIL: AtomicU64 = AtomicU64::new(0);
+/// When the UI thread detects the menu key being pressed, it sets this to `now + 300 ms` so
+/// that the game's (and a host's) own `GetAsyncKeyState` calls in the next few frames also
+/// read the menu key as up — the WorldSmith trainer binds F5 to a camera toggle, and without
+/// this window the key press that opens the menu leaks through before `is_open()` becomes true.
+static SUPPRESS_UNTIL: AtomicU64 = AtomicU64::new(0);
+static SUPPRESS_VK: AtomicI32 = AtomicI32::new(-1);
 
-/// Called by the UI thread when F5 is pressed: hide F5 from the game for 300 ms.
-pub fn suppress_f5() {
-    SUPPRESS_F5_UNTIL.store(unsafe { GetTickCount64() } + 300, Relaxed);
+/// Called by the UI thread when the menu key is pressed: hide that key for 300 ms.
+pub fn suppress_menu_key() {
+    SUPPRESS_VK.store(i32::from(crate::settings::menu_key()), Relaxed);
+    SUPPRESS_UNTIL.store(unsafe { GetTickCount64() } + 300, Relaxed);
 }
 
 /// The keys the menu uses; hidden from the game while it is open. While its picker is open a
@@ -37,11 +44,9 @@ fn menu_key(vk: i32) -> bool {
 }
 
 unsafe extern "system" fn async_key_state(vk: i32) -> i16 {
-    // F5 is suppressed for 300 ms after the UI thread detects it — the WorldSmith
-    // trainer binds F5 to a camera toggle, and the key press that opens the menu
-    // must not leak through before `is_open()` becomes true. Only while F5 is the
-    // menu key: with a key of one's own (0.9.12) there is nothing to suppress.
-    if vk == 0x74 && crate::settings::menu_key() == 0x74 && unsafe { GetTickCount64() } < SUPPRESS_F5_UNTIL.load(Relaxed) {
+    // The menu key is suppressed for 300 ms after the UI thread detects it, so the press
+    // that opens the menu cannot also trigger a trainer's or host's binding of that key.
+    if vk == SUPPRESS_VK.load(Relaxed) && unsafe { GetTickCount64() } < SUPPRESS_UNTIL.load(Relaxed) {
         return 0;
     }
     if crate::ui::is_open() && menu_key(vk) {
@@ -231,29 +236,64 @@ unsafe extern "system" fn raw_input_data(input: *mut c_void, command: u32, data:
     r
 }
 
-/// Points the host exe's imports at ours. Returns how many were changed, for the log.
+/// Points every module's imports at ours (this DLL's own entries are left alone). Returns how
+/// many imports were changed and in how many modules, for the log.
 pub fn install() -> String {
-    let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
-    let mut done = Vec::new();
-    for (dll, name, ours, real) in [
-        ("user32.dll", "GetAsyncKeyState", async_key_state as *const () as usize, &REAL_ASYNC),
-        ("xinput1_4.dll", "XInputGetState", xinput_get_state as *const () as usize, &REAL_XINPUT),
-        ("user32.dll", "GetRawInputData", raw_input_data as *const () as usize, &REAL_RAW),
-    ] {
-        if let Some(slot) = import_slot(base, dll, name) {
-            let old = unsafe { std::ptr::read_volatile(slot as *const usize) };
-            real.store(old, Relaxed);
-            let mut prot = 0;
-            unsafe {
-                if VirtualProtect(slot as _, 8, PAGE_READWRITE, &mut prot) != 0 {
-                    std::ptr::write_volatile(slot as *mut usize, ours);
-                    VirtualProtect(slot as _, 8, prot, &mut prot);
-                    done.push(name);
+    let own = crate::own_module() as usize;
+    let mut targets = unsafe { crate::module_bases() };
+    if targets.is_empty() {
+        let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+        if base != 0 {
+            targets.push(base);
+        }
+    }
+    let mut done: Vec<&str> = Vec::new();
+    let mut modules = 0usize;
+    for base in targets {
+        if base == own {
+            continue;
+        }
+        let mut here = false;
+        for (dll, name, ours, real) in [
+            ("user32.dll", "GetAsyncKeyState", async_key_state as *const () as usize, &REAL_ASYNC),
+            ("xinput1_4.dll", "XInputGetState", xinput_get_state as *const () as usize, &REAL_XINPUT),
+            ("user32.dll", "GetRawInputData", raw_input_data as *const () as usize, &REAL_RAW),
+        ] {
+            if let Some(slot) = import_slot(base, dll, name) {
+                let old = unsafe { std::ptr::read_volatile(slot as *const usize) };
+                if old == ours {
+                    if !done.contains(&name) {
+                        done.push(name);
+                    }
+                    here = true;
+                    continue;
+                }
+                if old == 0 {
+                    continue;
+                }
+                if real.load(Relaxed) == 0 {
+                    real.store(old, Relaxed);
+                }
+                let mut prot = 0;
+                unsafe {
+                    if VirtualProtect(slot as _, 8, PAGE_READWRITE, &mut prot) != 0 {
+                        std::ptr::write_volatile(slot as *mut usize, ours);
+                        VirtualProtect(slot as _, 8, prot, &mut prot);
+                        if !done.contains(&name) {
+                            done.push(name);
+                        }
+                        here = true;
+                    }
                 }
             }
         }
+        if here {
+            modules += 1;
+        }
     }
-    format!("menu keys hidden from the game while the menu is open: {}", if done.is_empty() { "none (no imports found)".to_string() } else { done.join(", ") })
+    let list = if done.is_empty() { "none (no imports found)".to_string() } else { done.join(", ") };
+    let place = if modules > 1 { format!(" (in {modules} modules)") } else { String::new() };
+    format!("menu keys hidden from the game while the menu is open: {list}{place}")
 }
 
 /// The address of the import-table entry of `dll!name` in the module at `base`.
@@ -272,7 +312,10 @@ fn import_slot(base: usize, dll: &str, name: &str) -> Option<usize> {
         if dll_name == 0 {
             return None;
         }
-        if cstr(base + dll_name).eq_ignore_ascii_case(dll) {
+        let actual = cstr(base + dll_name);
+        let same = actual.eq_ignore_ascii_case(dll)
+            || (dll == "user32.dll" && actual.to_ascii_lowercase().starts_with("ext-ms-win-ntuser-"));
+        if same {
             let lookup = if names != 0 { names } else { iat };
             let mut i = 0;
             loop {

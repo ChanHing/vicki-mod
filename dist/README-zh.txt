@@ -1,4 +1,4 @@
-Vicki Mod Native 0.1.1-native 使用说明（中文，LarpSandwich Native / Hustler 版）
+Vicki Mod Native 0.1.2-native 使用说明（中文，LarpSandwich Native / Hustler 版）
 ================================================================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，Lucia 的动作、
@@ -10,9 +10,9 @@ Vicki Mod Native 0.1.1-native 使用说明（中文，LarpSandwich Native / Hust
   DLL       for-LarpSandwichNative\vicki-mod-native.dll
   配置      vicki-mod-native.ini   （与 DLL 同目录）
   日志      vicki-mod-native.log   （与 DLL 同目录）
-  压缩包    VickyMod-Native-0.1.1-windows.zip
+  压缩包    VickyMod-Native-0.1.2-windows.zip
 
-安装（LarpSandwich Native v0.1.3-beta – v0.1.5-beta，Hustler 引擎，游戏版本 1.0.2.1）：
+安装（LarpSandwich Native v0.1.3-beta – v0.1.9-beta，Hustler 引擎，游戏版本 1.0.2.1；v0.1.9-beta 为源码核对，实机日志来自 v0.1.6-beta）：
   1. 把 for-LarpSandwichNative\vicki-mod-native.dll 复制到 larp.exe 旁边的
      bin\mods 文件夹，文件名保持 vicki-mod-native.dll。不需要改名；不要设置
      LARP_NO_MODS=1。
@@ -37,6 +37,19 @@ Vicki Mod Native 0.1.1-native 使用说明（中文，LarpSandwich Native / Hust
   - kerosene-protagonist-extra 的人物修正与本 mod 重叠，请二选一。
   - Modmee character editor（VISE 插件）默认也是 F5，请改其一。
   - Kerosene 可继续共存（不要在它的 Model Changer 里选 Vicki）。
+
+0.1.2-native 相对 0.1.1-native 的变更：
+  - 新游戏不再出现“脸部一直不加载、读档才恢复”。游戏重建玩家 ped 后，人物修正、
+    自检和自愈改为跟随服装钩子最后实际打扮过的 ped（新玩家 ped），不再受游戏缓存
+    的 local_player 指针影响（它可能仍指向旧 ped，而旧 ped 的内存仍显示为已穿好
+    Vicki，导致自检误报正常、自愈不触发）。之后旧 ped 再被游戏打扮也不会把跟随
+    对象抢走；只有“重建该角色模型后的那次打扮”会接管。
+  - 人物修正的计时不再把加载画面/卡顿时间算进去，也不会在重建 ped 的 MetaPed
+    尚不可读的第一帧就超时永久放弃，而是继续重试直到可读。
+  - 读取存档不受影响（存档外观本身已带 Vicki 的整个人物件）。
+  - 已对照上游 v0.1.6-beta → v0.1.9-beta 源码差异：mod 加载器与 larp.exe 镜像准备未变；
+    上游新增钩子（DualSense、路灯、记录集合防护、记录池扩容）与本 mod 的 5 个钩子位无重叠，
+    DLL 逻辑无需改动。
 
 0.1.1-native 相对 0.1.0-native 的变更：
   - 已核对 LarpSandwich Native v0.1.5-beta：mod 加载器、larp.exe 布局、导入表、

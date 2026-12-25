@@ -298,6 +298,17 @@ pub struct Lead {
     /// game's cached local-player pointer (`local_player`) lags behind and names a ped of
     /// another model, `player_ped()` falls back to this one instead of giving up.
     last_ped: Mutex<Option<(u64, std::time::Instant)>>,
+    /// 0.1.2-native: the last ped of this lead's model the dress hook saw, kept apart from
+    /// `last_ped` (which `player_ped()` refills from the game's cached pointer on every
+    /// matching read). After the game rebuilds the player ped (a new game), the cached pointer
+    /// can keep naming the old ped (whose memory still reads as a ped of the lead's model, with
+    /// Vicki's face); the dress hook saw the new ped. The person pass, self-test and self-heal
+    /// follow this ped while it is fresh and readable.
+    hook_ped: Mutex<Option<(u64, std::time::Instant)>>,
+    /// 0.1.2-native: when the build hook last built a ped of this lead's model. The dress of
+    /// that newly built ped may take over `hook_ped` even while the old ped still reads as one
+    /// of the model and the cached local-player pointer still names it.
+    build_pending: Mutex<Option<std::time::Instant>>,
     /// 0.10.32: when the fallback to `last_ped` was last logged (at most once per 10 s).
     ped_fallback_said: Mutex<Option<std::time::Instant>>,
     /// 0.10.25: the last self-heal pass (ped, when): the queue-empty path queues a pass for a
@@ -354,6 +365,8 @@ impl Lead {
             last_adds: Mutex::new(Vec::new()),
             self_heal: Mutex::new(None),
             last_ped: Mutex::new(None),
+            hook_ped: Mutex::new(None),
+            build_pending: Mutex::new(None),
             ped_fallback_said: Mutex::new(None),
             rule: AtomicU64::new(1),
             has_wait: AtomicBool::new(false),
@@ -590,6 +603,37 @@ impl Lead {
         }
         if let Ok(mut slot) = self.last_ped.lock() {
             *slot = Some((ped, std::time::Instant::now()));
+        }
+    }
+
+    /// 0.1.2-native: remembers the ped the dress hook dressed as this lead (only the dress
+    /// hook writes this; `player_ped()` does not overwrite it with the game's cached pointer).
+    /// A dress of another ped of the same model does not take over a fresh, readable player ped
+    /// (the game also dresses abandoned older peds of the player's model); only the first dress
+    /// after a build of this lead's model, or a dress of the cached local player, does.
+    fn note_hook_ped(&self, ped: u64) {
+        if ped < 0x1_0000 || !self.of_lead_model(ped) {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let built = match self.build_pending.lock() {
+            Ok(slot) => slot.is_some_and(|at| now.saturating_duration_since(at) <= std::time::Duration::from_secs(3)),
+            Err(_) => false,
+        };
+        if !built && ped != local_player() {
+            if let Ok(slot) = self.hook_ped.lock() {
+                if let Some((old, when)) = *slot {
+                    if old != ped && when.elapsed() <= PED_CACHE_FOR && self.of_lead_model(old) {
+                        return;
+                    }
+                }
+            }
+        }
+        if let Ok(mut slot) = self.build_pending.lock() {
+            slot.take();
+        }
+        if let Ok(mut slot) = self.hook_ped.lock() {
+            *slot = Some((ped, now));
         }
     }
 
@@ -1649,6 +1693,7 @@ unsafe extern "C" fn outfit_entered(regs: *mut Regs) {
         return;
     };
     lead.note_ped(regs.rcx);
+    lead.note_hook_ped(regs.rcx);
     let wearing = lead.wearing();
     match lead.worn(regs.rdx, regs.rcx) {
         Some(look) => {
@@ -1852,6 +1897,10 @@ unsafe extern "C" fn build_entered(regs: *mut Regs) {
         }
         return;
     };
+    // 0.1.2-native: the dress that follows this build is the newly built ped of this lead.
+    if let Ok(mut b) = lead.build_pending.lock() {
+        *b = Some(std::time::Instant::now());
+    }
     let wearing = lead.wearing();
     if !(wearing && lead.body_theirs()) {
         // Built as themselves, or in a look on their own model: nothing of theirs stays lent.
@@ -1903,6 +1952,12 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
         }
         // 0.10.32: the ped of the session before is not this session's player.
         if let Ok(mut p) = lead.last_ped.lock() {
+            *p = None;
+        }
+        if let Ok(mut p) = lead.hook_ped.lock() {
+            *p = None;
+        }
+        if let Ok(mut p) = lead.build_pending.lock() {
             *p = None;
         }
         if let Ok(mut u) = lead.unlandable.lock() {
@@ -1961,6 +2016,9 @@ static LIVE_CHANGE_SAY: AtomicU64 = AtomicU64::new(0);
 /// 0.10.15: self-test runs are counted so a healthy "OK" line is written rarely (every 20th),
 /// while a broken invariant is written every time. Keeps the shared log budget for real events.
 static SELFTEST_RUNS: AtomicU64 = AtomicU64::new(0);
+/// 0.1.2-native: when the person pass last ran, so time the game spent loading (the every-frame
+/// hook is not called then) is left out of the pass's timeouts.
+static LAST_PERSON_TICK: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
 fn person_next(lead: &Lead, next: Option<std::time::Instant>, stage: Option<u8>) {
     if let Ok(mut slot) = lead.reconcile.lock() {
@@ -2034,6 +2092,33 @@ fn person_selftest(
 
 fn person_tick() {
     let now = std::time::Instant::now();
+    // 0.1.2-native: a loading screen or a long freeze does not count against a queued pass:
+    // the every-frame hook is not called then. The pass used to time out the moment the game
+    // came back: in a new game the player ped is rebuilt, the queued pass was read as due after
+    // the load, its MetaPed was not ready yet, and it gave up for good before the ped was
+    // readable. Shift the pass's start and due time forward by the pause.
+    let gap = match LAST_PERSON_TICK.lock() {
+        Ok(mut last) => {
+            let gap = last.map(|t| now.saturating_duration_since(t));
+            *last = Some(now);
+            gap
+        }
+        Err(_) => None,
+    };
+    if let Some(gap) = gap {
+        if gap > std::time::Duration::from_millis(1500) {
+            for lead in &LEADS {
+                if let Ok(mut slot) = lead.reconcile.lock() {
+                    if let Some(t) = slot.as_mut() {
+                        t.started = t.started + gap;
+                        if t.next < now {
+                            t.next = now;
+                        }
+                    }
+                }
+            }
+        }
+    }
     for lead in &LEADS {
         if settings::character(lead.index).key != VICKI_KEY || settings::restore() || !lead.wearing() {
             if let Ok(mut slot) = lead.reconcile.lock() {
@@ -2062,12 +2147,37 @@ fn person_tick() {
         // 0.10.29: never the local-player pointer as a fallback. With the player switched to
         // Jason, `local_player` names his ped; reading it here only did extra work and let the
         // old fallback class come back. Only a ped of this lead's own model is followed.
-        let now_ped = lead.player_ped();
-        let live_now: Option<(u64, Vec<crate::metaped::Comp>, Vec<Live>)> = now_ped.and_then(|ped| {
+        // 0.1.2-native: follow the ped the dress hook last dressed as this lead while it is
+        // fresh and readable, before the game's cached local-player pointer. After a new game
+        // the game rebuilds the player ped; the cached pointer can keep naming the old ped
+        // (which still reads as a ped of the lead's model with Vicki's face), so the pass,
+        // self-test and self-heal all looked at the old ped and never at the new one.
+        let hook_ped = lead
+            .hook_ped
+            .lock()
+            .ok()
+            .and_then(|slot| *slot)
+            .filter(|(ped, _)| lead.of_lead_model(*ped))
+            .map(|(ped, _)| ped);
+        let live_of = |ped: u64| -> Option<(u64, Vec<crate::metaped::Comp>, Vec<Live>)> {
             let live = crate::metaped::live(ped)?;
             let pairs: Vec<Live> = live.iter().map(|c| (c.cat, c.item)).collect();
             Some((ped, live, pairs))
+        };
+        // 0.1.2-native: a hook ped that is still readable is kept fresh, so a later dress of an
+        // abandoned ped does not take its place and a pause longer than the cache time does not
+        // drop it back to the stale cached pointer.
+        let live_hook = hook_ped.and_then(|ped| live_of(ped)).map(|live| {
+            if let Ok(mut slot) = lead.hook_ped.lock() {
+                if let Some((p, when)) = slot.as_mut() {
+                    if *p == live.0 {
+                        *when = now;
+                    }
+                }
+            }
+            live
         });
+        let live_now: Option<(u64, Vec<crate::metaped::Comp>, Vec<Live>)> = live_hook.or_else(|| lead.player_ped().and_then(|ped| live_of(ped)));
         // The initial snapshot: captured once while the ped is Vicki herself (all her person
         // pieces of VICKI_PERSON, her face anchors in place). Afterwards the snapshot only
         // changes when the player chooses a piece (below), never from a story/wardrobe outfit.

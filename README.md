@@ -1,7 +1,8 @@
 # Vicki Mod Native
 
 Standalone build line for **LarpSandwich Native** (Hustler engine,
-**v0.1.5-beta** tested, game build 1.0.2.1). Plays as Vicki (face, body, hair,
+v0.1.3 – **v0.1.9-beta** source-checked; **v0.1.6-beta** runtime-tested;
+game build 1.0.2.1). Plays as Vicki (face, body, hair,
 outfits) while Lucia's voice, phone, story and cutscenes stay.
 
 This is **not** the VODKA / larp-more-better line. That line lives on branch
@@ -10,17 +11,43 @@ This is **not** the VODKA / larp-more-better line. That line lives on branch
 `vicki-mod.log`. This branch has its own version series (`*-native`), its own
 artifact names and its own notes:
 
-- zip `VickyMod-Native-0.1.1-windows.zip`
+- zip `VickyMod-Native-0.1.2-windows.zip`
 - DLL `for-LarpSandwichNative/vicki-mod-native.dll`
 - settings `vicki-mod-native.ini`, log `vicki-mod-native.log` (beside the DLL)
-- tag `native-v0.1.1`
+- tag `native-v0.1.2`
 
-## Latest: 0.1.1-native
+## Latest: 0.1.2-native
 
-Release: `VickyMod-Native-0.1.1-windows.zip` — `for-LarpSandwichNative/vicki-mod-native.dll`,
+Release: `VickyMod-Native-0.1.2-windows.zip` — `for-LarpSandwichNative/vicki-mod-native.dll`,
 `Install for LarpSandwich Native.cmd`, `README.txt`, `README-zh.txt`.
 
-### Changes vs 0.1.0-native
+### Changes vs 0.1.1-native
+
+- **New game face fix** — Vicki's face no longer stays off the player in a new
+  game until a save is loaded. After the game rebuilds the player ped, the
+  game's cached local-player pointer can keep naming the old ped, whose
+  memory still reads as a Lucia-model ped already carrying Vicki's pieces;
+  the person self-test reported OK on that old ped and self-heal never queued
+  for the rebuilt one. The person pass, self-test and self-heal now follow the
+  ped the dress hook dressed right after a build of the lead's model
+  (`hook_ped`), while it is readable; a later dress of an abandoned ped of the
+  same model does not take its place.
+- **Loading screen no longer kills the pass** — the pass queued for the
+  rebuilt ped used to time out across the loading screen (the every-frame
+  hook is not called then, so its 4 s wall-clock timeout had already expired
+  and the ped's MetaPed was not readable on the first frame back) and gave up
+  for good. Time without frames is now left out of the pass's timeout and the
+  pass keeps retrying until the ped's MetaPed is readable.
+- Loading a save is unaffected: its outfit already carries Vicki's whole look.
+- **Upstream v0.1.7–v0.1.9-beta source-checked** — the diff from v0.1.6-beta
+  changes the mod loader (`mods.rs` unchanged), `larp.exe` layout
+  (`prepare.rs` unchanged), window hotkeys and input layer structure not at
+  all; the new upstream hooks (DualSense, lamps, record-set guard, record
+  room) use RVAs unrelated to this mod's five hook locations. No DLL logic
+  change was needed. Runtime verification of 0.1.2 is still pending on
+  v0.1.6-beta / v0.1.9-beta.
+
+## Changes in 0.1.1-native vs 0.1.0-native
 
 - **Verified against LarpSandwich Native v0.1.5-beta** (also covers
   v0.1.3/v0.1.4). Upstream v0.1.5 changes the renderer, DLSS 5/openNR, game
@@ -46,7 +73,7 @@ Release: `VickyMod-Native-0.1.1-windows.zip` — `for-LarpSandwichNative/vicki-m
 
 ## Install
 
-- **LarpSandwich Native (Hustler, v0.1.3-beta – v0.1.5-beta)**: copy
+- **LarpSandwich Native (Hustler, v0.1.3-beta – v0.1.9-beta)**: copy
   `for-LarpSandwichNative/vicki-mod-native.dll` into `bin\mods` beside
   `larp.exe`, or run `Install for LarpSandwich Native.cmd`. No renaming;
   `LARP_NO_MODS=1` turns mods off. Keep the name `vicki-mod-native.dll`.

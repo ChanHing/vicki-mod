@@ -4,7 +4,7 @@
 //! are pointed at ours, which ask the real functions and hide the menu's keys while it is open.
 //! (A pad read another way, such as larp's SDL for PlayStation pads, is not hidden.)
 //!
-//! 0.10.33: every module of the process is patched, not only its exe. LarpSandwich Native's
+//! Native line: every module of the process is patched, not only its exe. LarpSandwich Native's
 //! input layer (`hustler_game.dll`) reads keys and pads through its own imports rather than the
 //! game's, so its entries are pointed at ours too; this DLL's own entries are left alone so the
 //! menu keeps reading the real keys.

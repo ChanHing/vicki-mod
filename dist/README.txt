@@ -1,4 +1,4 @@
-Vicki Mod Native 0.1.1-native (LarpSandwich Native / Hustler build)
+Vicki Mod Native 0.1.2-native (LarpSandwich Native / Hustler build)
 ====================================================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -12,9 +12,9 @@ This is a separate build line from VODKA / larp-more-better. Its names:
   DLL       for-LarpSandwichNative\vicki-mod-native.dll
   settings  vicki-mod-native.ini   (beside the DLL)
   log       vicki-mod-native.log   (beside the DLL)
-  zip       VickyMod-Native-0.1.1-windows.zip
+  zip       VickyMod-Native-0.1.2-windows.zip
 
-Install (LarpSandwich Native v0.1.3-beta - v0.1.5-beta, Hustler engine, game
+Install (LarpSandwich Native v0.1.3-beta - v0.1.9-beta, Hustler engine, game
 build 1.0.2.1):
   1. Copy for-LarpSandwichNative\vicki-mod-native.dll into bin\mods beside
      larp.exe, keeping the name vicki-mod-native.dll. No renaming; do not set
@@ -44,6 +44,22 @@ Other mods:
     Vicky provider.
   - Modmee character editor (VISE plugin) also uses F5: rebind one of them.
   - Kerosene can stay installed (do not pick Vicki in its Model Changer).
+
+Changes in 0.1.2-native vs 0.1.1-native:
+  - New game: Vicki's face no longer stays off the player until a save is
+    loaded. After the game rebuilds the player ped, the person pass, self-test
+    and self-heal now follow the ped the dress hook last dressed (the new
+    player ped), not the game's cached local-player pointer (which can keep
+    naming the old ped, whose memory still reads as Vicki already). A later
+    dress event on an abandoned ped of the same model does not take over the
+    followed ped; only the dress right after a build of the lead's model does.
+    The pass also no longer times out across a loading screen or freeze and
+    gives up before the rebuilt ped's MetaPed is readable.
+  - Loading a save works as before (its outfit already carries Vicki's look).
+  - Upstream v0.1.7-v0.1.9-beta checked against the source diff: mod loader
+    and larp.exe image preparation unchanged; new upstream hooks (DualSense,
+    lamps, record-set guard, record room) do not overlap this mod's five
+    hook sites. No DLL change needed.
 
 Changes in 0.1.1-native vs 0.1.0-native:
   - Checked against LarpSandwich Native v0.1.5-beta: mod loader, larp.exe

@@ -5,6 +5,46 @@ The VODKA / larp-more-better line is separate: branch `0.10.0`, latest
 `0.10.32`, with its own full history (0.9.x – 0.10.32) in that branch's
 `docs/changelog.md`.
 
+## 0.1.2-native
+
+Fix for the Vicki face not loading in a new game (loading a save worked):
+the new game stayed on the game's own face until a save was loaded.
+
+- After a new game rebuilds the player ped, the game's cached local-player
+  pointer can keep naming the old ped. That old ped's memory still read as a
+  ped of Lucia's model carrying Vicki's 46 pieces, so the person self-test
+  reported OK on it and the self-heal never queued a pass for the new ped.
+  The person pass, self-test and self-heal now follow the ped the dress hook
+  dressed right after a build of the lead's model (`hook_ped`, kept apart from
+  the cached-pointer fallback) while it is readable. A later dress event on an
+  abandoned ped of the same model does not take over a readable followed ped;
+  only the first dress after a build of the lead's model (or a dress of the
+  cached local player) does, so the guard cannot be hijacked by ghost peds.
+  Diagnostics came from LarpSandwich Native v0.1.6-beta (the v0.1.5-beta
+  compatibility notes of 0.1.1 still apply).
+- The pass queued for the rebuilt ped used to time out the moment the game
+  came back from the loading screen: the every-frame hook is not called
+  while the game loads, so the wall-clock 4 s timeout had already expired,
+  and the ped's MetaPed was not readable on the first frame back; the pass
+  gave up for good. Time without frames (loading screens, long freezes) is
+  now left out of the pass's timeout (start and due time shift forward by the
+  pause), and the pass retries until the ped's MetaPed is readable. Once the
+  pass gives up, the self-test / self-heal now watch the rebuilt ped and
+  queue a pass for it.
+- Loading a save was unaffected because the save's outfit already carries
+  Vicki's whole look (kind 3), person pieces included.
+- Upstream **v0.1.7-beta – v0.1.9-beta** checked against the v0.1.6-beta
+  source diff: the mod loader (`crates/hustler-pc/src/mods.rs`), `larp.exe`
+  image preparation (`crates/larp-loader/src/prepare.rs`) and upstream
+  hook-site RVAs are unchanged/added without overlap with this mod's five
+  sites (APPLY_OUTFIT, BUILD_PED, CREATE_PLAYER, EVERY_FRAME_SITE/TARGET);
+  new upstream patches are DualSense, lamps, record-set guard and record-room
+  allocator. No DLL change needed; compatibility is source-level, runtime
+  test of 0.1.2 still pending.
+- Version `0.1.2-native`, tag `native-v0.1.2`, zip
+  `VickyMod-Native-0.1.2-windows.zip`. Checked on this machine (`cargo check`
+  clean, 11 host tests pass); needs a Windows run for the new-game log.
+
 ## 0.1.1-native
 
 Compatibility refresh for LarpSandwich Native **v0.1.5-beta**; the DLL logic

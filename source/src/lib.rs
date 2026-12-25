@@ -53,7 +53,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 
-const VERSION: &str = "0.1.1-native";
+const VERSION: &str = "0.1.2-native";
 
 /// The Native build's own file names beside the DLL (kept apart from the VODKA/lmb line).
 pub(crate) const INI_FILE: &str = "vicki-mod-native.ini";

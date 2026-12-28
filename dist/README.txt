@@ -1,5 +1,5 @@
-Vicki Mod Native 0.1.2-native (LarpSandwich Native / Hustler build)
-====================================================================
+Vicki Mod Native 0.1.3-native (LarpSandwich Native / Anachronic, Hustler)
+========================================================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
 hair and outfits, with Lucia's moves, voice, phone, missions and cutscenes
@@ -12,19 +12,20 @@ This is a separate build line from VODKA / larp-more-better. Its names:
   DLL       for-LarpSandwichNative\vicki-mod-native.dll
   settings  vicki-mod-native.ini   (beside the DLL)
   log       vicki-mod-native.log   (beside the DLL)
-  zip       VickyMod-Native-0.1.2-windows.zip
+  zip       VickyMod-Native-0.1.3-windows.zip
 
-Install (LarpSandwich Native v0.1.3-beta - v0.1.9-beta, Hustler engine, game
-build 1.0.2.1):
+Install (LarpSandwich Native v0.1.3-beta - v0.1.9-beta, or Anachronic v1.0.1 /
+v1.0.2; Hustler engine, game build 1.0.2.1):
   1. Copy for-LarpSandwichNative\vicki-mod-native.dll into bin\mods beside
-     larp.exe, keeping the name vicki-mod-native.dll. No renaming; do not set
-     LARP_NO_MODS=1.
-  2. Quick install: drag your LarpSandwich folder (or its bin folder with
-     larp.exe) onto "Install for LarpSandwich Native.cmd" in this package.
-     It copies to bin\mods, which larp.exe always loads (also without the
-     launcher). The launcher's Open Mods Folder opens LarpSandwich\mods,
-     which is loaded too when the game is started from the launcher
-     (LARP_MODS_DIR). Files in either folder are listed on the MODS tab.
+     larp.exe (Anachronic: beside bin\larp.exe), keeping the name
+     vicki-mod-native.dll. No renaming; do not set LARP_NO_MODS=1.
+  2. Quick install: drag your LarpSandwich or Anachronic folder (or its bin
+     folder with larp.exe) onto "Install for LarpSandwich Native.cmd" in this
+     package. It copies to bin\mods, which larp.exe always loads (also without
+     the launcher). LarpSandwich's Open Mods Folder opens LarpSandwich\mods
+     and Anachronic's launcher Mods page lists bin\mods; both are loaded when
+     started from the launcher (LARP_MODS_DIR). Files in either folder are
+     listed on the launcher's MODS / Mods tab.
   3. LarpSandwich loads every mods\*.dll before any game code runs. Its larp.exe
      keeps the game's original code and addresses, so the mod's hooks and its
      module-list game lookup work there.
@@ -44,6 +45,15 @@ Other mods:
     Vicky provider.
   - Modmee character editor (VISE plugin) also uses F5: rebind one of them.
   - Kerosene can stay installed (do not pick Vicki in its Model Changer).
+
+Changes in 0.1.3-native vs 0.1.2-native:
+  - Anachronic v1.0.1 / v1.0.2 support merged into this line: same Hustler
+    engine, game build and five hook sites, no separate DLL or naming.
+  - Anachronic maps hustler_game.dll only when the title starts, after the
+    mod's first IAT pass. iat::install() is idempotent and is now repeated for
+    the first minute (only logging when the redirected set changes), so menu
+    keys are hidden from the late input layer too.
+  - Core 0.1.2-native fixes unchanged; runtime verification pending.
 
 Changes in 0.1.2-native vs 0.1.1-native:
   - New game: Vicki's face no longer stays off the player until a save is

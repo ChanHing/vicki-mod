@@ -4,10 +4,11 @@
 //! are pointed at ours, which ask the real functions and hide the menu's keys while it is open.
 //! (A pad read another way, such as larp's SDL for PlayStation pads, is not hidden.)
 //!
-//! Native line: every module of the process is patched, not only its exe. LarpSandwich Native's
-//! input layer (`hustler_game.dll`) reads keys and pads through its own imports rather than the
-//! game's, so its entries are pointed at ours too; this DLL's own entries are left alone so the
-//! menu keeps reading the real keys.
+//! Native line: every module of the process is patched, not only its exe. A Hustler input layer
+//! (`hustler_game.dll`, used by LarpSandwich Native and Anachronic) reads keys and pads through
+//! its own imports rather than the game's, and can be mapped later than this DLL (Anachronic maps
+//! it at title start), so `install()` is idempotent and repeated briefly from `lib.rs`; this DLL's
+//! own entries are left alone so the menu keeps reading the real keys.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering::Relaxed};

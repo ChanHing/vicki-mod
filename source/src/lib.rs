@@ -1,6 +1,6 @@
-//! Vicki Mod Native, a standalone DLL for LarpSandwich Native (Hustler engine): loads from
-//! `bin\mods` before any game code runs, finds the game's image in memory (the original game
-//! code inside the host's `larp.exe`), places its hooks ("a lead wears", `wears`), reads its
+//! Vicki Mod Native, a standalone DLL for LarpSandwich Native and Anachronic (Hustler engine):
+//! loads from `bin\mods` before any game code runs, finds the game's image in memory (the
+//! original 1.0.2.1 game code inside the host's converted program), places its hooks ("a lead wears", `wears`), reads its
 //! settings from `vicki-mod-native.ini` (`settings`), and has a menu on F5 (`ui`, with `iat`
 //! hiding its keys from the host's input and the game while it is open).
 //!
@@ -53,7 +53,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 
-const VERSION: &str = "0.1.2-native";
+const VERSION: &str = "0.1.3-native";
 
 /// The Native build's own file names beside the DLL (kept apart from the VODKA/lmb line).
 pub(crate) const INI_FILE: &str = "vicki-mod-native.ini";
@@ -72,7 +72,8 @@ pub(crate) static SELF_PATH: OnceLock<PathBuf> = OnceLock::new();
 static mut AS_PROXY: bool = false;
 
 /// The thread that loaded this DLL (the host's first thread, where its window messages run).
-/// Kept for LarpSandwich Native, whose window procedure reads its hotkeys from window messages.
+/// Kept for Hustler hosts (LarpSandwich Native / Anachronic), whose window procedure reads
+/// its hotkeys from window messages.
 static HOST_THREAD: AtomicU32 = AtomicU32::new(0);
 
 /// This DLL's module handle (also what Windows hooks made from here need).
@@ -93,9 +94,9 @@ pub(crate) fn host_thread() -> u32 {
     HOST_THREAD.load(AtomicOrdering::Relaxed)
 }
 
-/// LarpSandwich Native (Hustler): its game image is `larp.exe`, built from the game's own
-/// bytes with two sections added and the original code and places kept, and its input layer
-/// (`hustler_game.dll`) reads keys and pads itself instead of through the game's import table.
+/// Hustler hosts (LarpSandwich Native / Anachronic): their game image is built from the game's
+/// own bytes with extra sections and the original code and places kept, and their input layer
+/// (`hustler_game.dll`) reads keys and pads through its own imports rather than the game's.
 pub(crate) fn is_hustler() -> bool {
     let name: Vec<u16> = "hustler_game.dll\0".encode_utf16().collect();
     !unsafe { GetModuleHandleW(name.as_ptr()) }.is_null()
@@ -361,7 +362,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         return 0;
     }
     if is_hustler() {
-        log_part(Part::Mod, &format!("game found at 0x{game:X} (larp.exe, LarpSandwich Native; the game's 1.0.2.1 code and places are kept)"));
+        log_part(Part::Mod, &format!("game found at 0x{game:X} (LarpSandwich Native / Anachronic, Hustler; the game's 1.0.2.1 code and places are kept)"));
     } else {
         log_part(Part::Mod, &format!("game found at 0x{game:X} (game_scarlett_master.exe 1.0.2.1)"));
     }
@@ -397,15 +398,33 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     // on 2026-12-05); look 14's plain skin comes as its own look 15, by the game's composer, in
     // a later version.
     // The menu (F5), with the menu's keys hidden from the game while it is open.
+    // 0.1.3-native: Anachronic maps `hustler_game.dll` only when the title starts, after this
+    // first IAT pass. `install()` is idempotent, so the loop below repeats it for a bounded
+    // window and logs again only if the set of redirected imports changes.
+    let mut iat_last: Option<String> = None;
     if installed {
-        log_part(Part::Mod, &iat::install());
+        let line = iat::install();
+        log_part(Part::Mod, &line);
+        iat_last = Some(line);
         std::thread::spawn(ui::run);
     }
 
     // From now on: the settings file, read again every second.
+    let mut iat_retries = 0usize;
     loop {
         if let Some(line) = settings::reload() {
             log_part(Part::Settings, &line);
+        }
+        // A late-loaded Hustler input layer (Anachronic) must not read the menu's keys unhidden.
+        if installed && iat_retries < 120 {
+            iat_retries += 1;
+            if iat_retries % 4 == 0 {
+                let line = iat::install();
+                if iat_last.as_deref() != Some(line.as_str()) {
+                    log_part(Part::Mod, &format!("IAT refresh: {line}"));
+                    iat_last = Some(line);
+                }
+            }
         }
         // Test 22: what "body: theirs" lent to a character's record goes back after a few seconds.
         wears::body_give_back(None, true);

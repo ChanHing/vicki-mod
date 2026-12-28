@@ -749,7 +749,7 @@ unsafe extern "system" fn mouse_seen(code: i32, wparam: WPARAM, lparam: LPARAM) 
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
 
-/// LarpSandwich Native reads its hotkeys (F5/F6/F7/F8/F9/F10, the aim brackets) from the game
+/// Hustler hosts (LarpSandwich Native / Anachronic) read their hotkeys (F5/F6/F7/F8/F9/F10, the aim brackets) from the game
 /// window's messages. While the menu is open, and for the menu key itself, a key message is
 /// emptied before the window procedure sees it, so the menu has the keys to itself.
 unsafe extern "system" fn host_key_seen(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -868,7 +868,7 @@ pub fn run() {
     let mut shown = false;
     let mut frame = 0u64;
     let mut wheel_hook: *mut core::ffi::c_void = std::ptr::null_mut();
-    // LarpSandwich Native: the game window thread's key messages, kept from the host's hotkeys.
+    // Hustler hosts: the game window thread's key messages, kept from the host's hotkeys.
     let mut host_hook_tried = false;
     // The height the window's round corners were last cut for.
     let mut cut_for = 0;
@@ -883,9 +883,9 @@ pub fn run() {
             crate::log_part(
                 crate::Part::Mod,
                 if host_hook.is_null() {
-                    "host LarpSandwich Native: its window hotkeys could not be kept out (menu keys are still hidden from its input)"
+                    "host LarpSandwich Native / Anachronic: its window hotkeys could not be kept out (menu keys are still hidden from its input)"
                 } else {
-                    "host LarpSandwich Native: its window hotkeys are kept out while the menu is open or its menu key is pressed"
+                    "host LarpSandwich Native / Anachronic: its window hotkeys are kept out while the menu is open or its menu key is pressed"
                 },
             );
         }

@@ -1,9 +1,32 @@
 # Vicki Mod Native — release history
 
-Release notes for the **Native build line** (LarpSandwich Native / Hustler).
-The VODKA / larp-more-better line is separate: branch `0.10.0`, latest
-`0.10.32`, with its own full history (0.9.x – 0.10.32) in that branch's
-`docs/changelog.md`.
+Release notes for the **Native build line** (LarpSandwich Native / Anachronic,
+Hustler engine). The VODKA / larp-more-better line is separate: branch
+`0.10.0`, latest `0.10.32`, with its own full history (0.9.x – 0.10.32) in
+that branch's `docs/changelog.md`.
+
+## 0.1.3-native
+
+Anachronic support folded into the Native line (no separate branch, DLL or
+naming); version `0.1.3-native`, tag `native-v0.1.3`, zip
+`VickyMod-Native-0.1.3-windows.zip`.
+
+- **Anachronic v1.0.1 / v1.0.2**: source-checked against
+  `Anachronic-1.0.2-source.zip`. Same Hustler engine, game build `b99f876b…`
+  (1.0.2.1) and five hook sites, with no overlap against its upstream hooks;
+  its converted program keeps the original game's code and RVAs, so the
+  `code_ready` lookup and all hooks apply unchanged. `bin\mods` loads
+  `*.dll` before any game code runs (also listed/toggleable on the launcher's
+  **Mods** page; `LARP_MODS_DIR` / `LARP_NO_MODS=1` as in LarpSandwich Native).
+- **Late input layer**: Anachronic maps `hustler_game.dll` only when the title
+  starts, after this DLL's first IAT pass. `iat::install()` is idempotent and
+  is now repeated for the first minute (every 2 s; logs `IAT refresh:` only
+  when the set of redirected imports changes), so `GetAsyncKeyState` /
+  `XInputGetState` / `GetRawInputData` are hidden from the late input layer
+  too. Core 0.1.2-native new-game face fix and loading-screen pass fix are
+  unchanged.
+- Checked on this machine (`cargo check` clean, 11 host tests pass); runtime
+  verification on Anachronic / LarpSandwich Native v0.1.9-beta is pending.
 
 ## 0.1.2-native
 

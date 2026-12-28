@@ -1,5 +1,5 @@
-Vicki Mod Native 0.1.2-native 使用说明（中文，LarpSandwich Native / Hustler 版）
-================================================================================
+Vicki Mod Native 0.1.3-native 使用说明（中文，LarpSandwich Native / Anachronic，Hustler 版）
+========================================================================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，Lucia 的动作、
 语音、手机、剧情和过场动画保持不变。Jason 保持原样。核心功能与 VODKA/lmb 0.10.32
@@ -10,17 +10,18 @@ Vicki Mod Native 0.1.2-native 使用说明（中文，LarpSandwich Native / Hust
   DLL       for-LarpSandwichNative\vicki-mod-native.dll
   配置      vicki-mod-native.ini   （与 DLL 同目录）
   日志      vicki-mod-native.log   （与 DLL 同目录）
-  压缩包    VickyMod-Native-0.1.2-windows.zip
+  压缩包    VickyMod-Native-0.1.3-windows.zip
 
-安装（LarpSandwich Native v0.1.3-beta – v0.1.9-beta，Hustler 引擎，游戏版本 1.0.2.1；v0.1.9-beta 为源码核对，实机日志来自 v0.1.6-beta）：
+安装（LarpSandwich Native v0.1.3-beta – v0.1.9-beta，或 Anachronic v1.0.1 / v1.0.2；
+Hustler 引擎，游戏版本 1.0.2.1；v0.1.9-beta 为源码核对，实机日志来自 v0.1.6-beta）：
   1. 把 for-LarpSandwichNative\vicki-mod-native.dll 复制到 larp.exe 旁边的
-     bin\mods 文件夹，文件名保持 vicki-mod-native.dll。不需要改名；不要设置
-     LARP_NO_MODS=1。
-  2. 最快安装：把 LarpSandwich 文件夹（或含 larp.exe 的 bin 文件夹）拖到压缩包里的
-     “Install for LarpSandwich Native.cmd”上。安装脚本复制到 bin\mods，larp.exe
-     始终加载这里（不经启动器直接运行也有效）。启动器的 Open Mods Folder 打开的是
-     LarpSandwich\mods，从启动器启动时也会通过 LARP_MODS_DIR 加载；两个文件夹里的
-     mod 都会显示在启动器 MODS 页。
+     bin\mods 文件夹（Anachronic 为 bin\larp.exe 旁边的 bin\mods），文件名保持
+     vicki-mod-native.dll。不需要改名；不要设置 LARP_NO_MODS=1。
+  2. 最快安装：把 LarpSandwich 或 Anachronic 文件夹（或含 larp.exe 的 bin 文件夹）
+     拖到压缩包里的 “Install for LarpSandwich Native.cmd”上。安装脚本复制到 bin\mods，
+     larp.exe 始终加载这里（不经启动器直接运行也有效）。LarpSandwich 的 Open Mods
+     Folder 打开 LarpSandwich\mods；Anachronic 启动器的 Mods 页列出并开关 bin\mods
+     里的 mod；从启动器启动时也会通过 LARP_MODS_DIR 加载。
   3. LarpSandwich 会在任何游戏代码运行前加载 mods\*.dll。它的 larp.exe 保留了游戏
      原始代码与地址，本 mod 的钩子和按模块列表找游戏的逻辑都能用。
   4. 该宿主用自己的输入层读键盘和手柄；菜单打开时本 mod 会从宿主输入层和游戏里
@@ -37,6 +38,14 @@ Vicki Mod Native 0.1.2-native 使用说明（中文，LarpSandwich Native / Hust
   - kerosene-protagonist-extra 的人物修正与本 mod 重叠，请二选一。
   - Modmee character editor（VISE 插件）默认也是 F5，请改其一。
   - Kerosene 可继续共存（不要在它的 Model Changer 里选 Vicki）。
+
+0.1.3-native 相对 0.1.2-native 的变更：
+  - 合并 Anachronic v1.0.1 / v1.0.2 支持到 Native 线：同一 Hustler 引擎、同一游戏
+    build 与 5 个钩子位，不另设分支、DLL 或文件命名。
+  - Anachronic 只在标题画面启动时才映射 hustler_game.dll，晚于本 mod 首次 IAT
+    重定向。现在 iat::install() 会在首分钟内幂等重试（仅在重定向集合变化时记日志），
+    确保迟到的输入层同样不会读到菜单按键。
+  - 0.1.2-native 的新游戏脸部修复与加载画面超时修复不变；实机日志待验证。
 
 0.1.2-native 相对 0.1.1-native 的变更：
   - 新游戏不再出现“脸部一直不加载、读档才恢复”。游戏重建玩家 ped 后，人物修正、

@@ -58,7 +58,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 
-const VERSION: &str = "0.2.0-tequila";
+const VERSION: &str = "0.2.1-tequila";
 
 /// The Tequila build's own file names beside the DLL (kept apart from the VODKA/lmb line).
 pub(crate) const INI_FILE: &str = "vicki-mod-tequila.ini";

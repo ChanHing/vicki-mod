@@ -11,6 +11,28 @@ larp-more-better line is separate: branch `0.10.0`, latest `0.10.32`, with
 its own full history (0.9.x – 0.10.32) in that branch's
 `docs/changelog.md`.
 
+## 0.2.1-tequila
+
+Fix for Vicki's skin turning into a mosaic during a Kerosene whole-look rebuild
+(the `vicki-mod-tequila.log` 17:58:38–18:01:15 episode, outfits filed under
+`0x7901081f`, which cleared only after a save reload). Package
+`VickyMod-Tequila-0.2.1-windows.zip`; tag `tequila-v0.2.1`.
+
+- **Key repair after a Kerosene rebuild**: a whole-look rebuild (≥8 categories)
+  landing on a ped that already wore Vicki's face could leave her 28 face/body
+  items attached with another wardrobe's 12-byte MetaPed key or with their
+  textures no longer resident. The person pass only compares (category, item),
+  so it reported "already hold Vicki's person pieces" while the skin rendered
+  as a mosaic. Once the ped is quiet, the mod now re-equips the snapshot's
+  known-good keys (requesting the asset first when it is not resident), bounded
+  to 12 s and spaced by 400 ms so it never fights Kerosene. `keep_fitness` no
+  longer overwrites a snapshot key with a live key for the same item, so the
+  good key survives the rebuild. Log lines: `Kerosene rebuilt the look under
+  Vicki's face; ... face/body pieces have another key or no texture ...: putting
+  Vicki's own keys back`, `Vicki's face/body keys are back in place`.
+- Checked on this machine (`cargo check` clean, 14 `vicki-logic` tests pass);
+  Windows runtime log for 0.2.1 is pending.
+
 ## 0.2.0-tequila
 
 Renamed to the Tequila line (Tequila is now the main target), fitness / body
@@ -18,7 +40,7 @@ shape fix (working out changes Vicki's body), Kerosene anti-conflict
 adaptation (prompted by the `jianyi.txt` report in `dist/for-Tequila`,
 Kerosene 0.15.0-alpha + Vicki Mod, hair misalignment while driving) and
 Tequila v1.0.0 (Native PC renderer) support. Package
-`VickyMod-Tequila-0.2.0-windows.zip`; tag `tequila-v0.2.0` (pending).
+`VickyMod-Tequila-0.2.0-windows.zip`; tag `tequila-v0.2.0`.
 
 - **Tequila line rename**: zip `VickyMod-Tequila-0.2.0-windows.zip`; dist
   folder `for-Tequila/`; DLL `vicki-mod-tequila.dll`; settings

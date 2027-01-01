@@ -289,6 +289,14 @@ pub struct Lead {
     shape_retry: Mutex<Option<std::time::Instant>>,
     /// When the held shape was last mentioned in the log (rate limit for the message).
     shape_said: Mutex<Option<std::time::Instant>>,
+    /// 0.2.1-tequila: when a Kerosene whole-look rebuild (>= 8 categories in one burst) hit a ped
+    /// that was already wearing Vicki's face. Once the ped is quiet the pass puts Vicki's 28
+    /// face/body pieces back from the snapshot even when every item already matches: Kerosene's
+    /// own composition can leave the right items with another key or stale textures, which showed
+    /// as a mosaic skin until a save reload rebuilt the ped.
+    kero_rebuild_at: Mutex<Option<std::time::Instant>>,
+    /// 0.2.1-tequila: rate limit for the log of the key-mismatch repair.
+    key_fix_said: Mutex<Option<std::time::Instant>>,
     /// When the live MetaPed list last changed: a composed look is applied piece by piece, and
     /// the person pass waits for a quiet moment before it puts Vicki's pieces back.
     last_change: Mutex<Option<std::time::Instant>>,
@@ -380,6 +388,8 @@ impl Lead {
             shape: Mutex::new(None),
             shape_retry: Mutex::new(None),
             shape_said: Mutex::new(None),
+            kero_rebuild_at: Mutex::new(None),
+            key_fix_said: Mutex::new(None),
             last_change: Mutex::new(None),
             last_selftest: Mutex::new(None),
             handed: Mutex::new(Vec::new()),
@@ -2000,6 +2010,12 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
         if let Ok(mut s) = lead.shape_said.lock() {
             s.take();
         }
+        if let Ok(mut k) = lead.kero_rebuild_at.lock() {
+            k.take();
+        }
+        if let Ok(mut k) = lead.key_fix_said.lock() {
+            k.take();
+        }
         // Asked for at once, and again when the lead's ped is built (`files_this_session`):
         // the game puts the save's outfit together from what is loaded by then.
         if lead.wearing() {
@@ -2106,9 +2122,10 @@ fn keep_fitness(lead: &Lead, now: std::time::Instant, ped: u64, live: &[crate::m
                 }
                 let Some(k) = kept.iter_mut().find(|k| k.cat == cat) else { continue };
                 if k.item == c.item {
-                    if let Some(key) = c.key {
-                        k.key = key;
-                    }
+                    // 0.2.1-tequila: do not adopt a live key for the same item. A Kerosene
+                    // whole-look rebuild under Vicki's face can leave the right body item with
+                    // another wardrobe's key (the mosaic skin); the snapshot must keep the
+                    // known-good key so `repair_keys` can put it back.
                     continue;
                 }
                 let Some(key) = c.key.or_else(|| crate::metaped::build_key(ped, c.item, 0)) else { continue };
@@ -2137,9 +2154,7 @@ fn keep_fitness(lead: &Lead, now: std::time::Instant, ped: u64, live: &[crate::m
             }
             (Some(c), Some(k)) => {
                 if c.item == k.item {
-                    if let Some(key) = c.key {
-                        k.key = key;
-                    }
+                    // Keep the snapshot's known-good key (see above).
                 } else if logic::shape_reset(c.item, k.item) {
                     // An outfit re-application put the look's stock shape over a fit one.
                     put_back = Some(*k);
@@ -2201,6 +2216,113 @@ fn keep_fitness(lead: &Lead, now: std::time::Instant, ped: u64, live: &[crate::m
     }
     for text in events {
         person_pass_say(format_args!("{text}"));
+    }
+}
+
+/// 0.2.1-tequila: repairs Vicki's face/body keys after a Kerosene whole-look rebuild on a ped
+/// that already wore her face (the log's 17:58:38–18:01:15 `filed 0x7901081f` episode: Vicki's
+/// skin turned into a mosaic until a save reload rebuilt the ped).
+///
+/// `person_diff` only compares (category, item), so the person pass reports "already hold
+/// Vicki's person pieces" even when the right items are attached with another wardrobe's key
+/// or with their textures no longer resident. Once the rebuild has landed and the ped is quiet,
+/// re-equip the snapshot's known-good 12-byte keys for the pieces whose key differs (or whose
+/// asset is not resident), so the game streams Vicki's own textures without a reload.
+fn repair_keys(lead: &Lead, now: std::time::Instant, ped: u64, live: &[crate::metaped::Comp]) {
+    let Some(rebuilt) = lead.kero_rebuild_at.lock().ok().and_then(|s| *s) else { return };
+    // Bounded: never fight an outside writer for more than 12 s.
+    if now.saturating_duration_since(rebuilt) > std::time::Duration::from_secs(12) {
+        if let Ok(mut s) = lead.kero_rebuild_at.lock() {
+            s.take();
+        }
+        person_pass_say(format_args!(
+            "{} wears: person pass: key repair on ped {ped:#x} given up after 12 s",
+            lead.name
+        ));
+        return;
+    }
+    if lead.kero_yield_until.lock().ok().and_then(|u| *u).map_or(false, |u| now < u) {
+        return;
+    }
+    let settle_ms = settings::pass_settle_ms().max(1200);
+    let quiet = lead.last_external_change.lock().ok().and_then(|u| *u)
+        .map_or(true, |u| now.saturating_duration_since(u) >= std::time::Duration::from_millis(settle_ms));
+    if !quiet {
+        return;
+    }
+    if lead.own_write_until.lock().ok().and_then(|u| *u).map_or(false, |u| now < u) {
+        return;
+    }
+    let Some(snapshot) = lead.person.lock().ok().and_then(|s| s.clone()) else {
+        if let Ok(mut s) = lead.kero_rebuild_at.lock() {
+            s.take();
+        }
+        return;
+    };
+    let mut wrong: Vec<KeptPiece> = Vec::new();
+    for k in &snapshot {
+        let found = live.iter().find(|c| c.cat == k.cat && c.item == k.item);
+        let good = found.map_or(false, |c| c.key == Some(k.key)) && crate::metaped::resident(&k.key);
+        if !good {
+            wrong.push(*k);
+        }
+    }
+    if let Some(k) = lead.shape.lock().ok().and_then(|s| *s) {
+        let found = live.iter().find(|c| c.cat == logic::SHAPE_CAT && c.item == k.item);
+        let good = found.map_or(false, |c| c.key == Some(k.key)) && crate::metaped::resident(&k.key);
+        if !good {
+            wrong.push(k);
+        }
+    }
+    if wrong.is_empty() {
+        if let Ok(mut s) = lead.kero_rebuild_at.lock() {
+            s.take();
+        }
+        let due = match lead.key_fix_said.lock() {
+            Ok(mut at) => match *at {
+                Some(t) if now.saturating_duration_since(t) < std::time::Duration::from_secs(2) => false,
+                _ => {
+                    *at = Some(now);
+                    true
+                }
+            },
+            Err(_) => false,
+        };
+        if due {
+            person_pass_say(format_args!(
+                "{} wears: person pass: Vicki's face/body keys are back in place on ped {ped:#x}",
+                lead.name
+            ));
+        }
+        return;
+    }
+    let due = match lead.key_fix_said.lock() {
+        Ok(mut at) => match *at {
+            Some(t) if now.saturating_duration_since(t) < std::time::Duration::from_secs(2) => false,
+            _ => {
+                *at = Some(now);
+                true
+            }
+        },
+        Err(_) => false,
+    };
+    if due {
+        person_pass_say(format_args!(
+            "{} wears: person pass: Kerosene rebuilt the look under Vicki's face; {} face/body pieces have another key or no texture on ped {ped:#x}: putting Vicki's own keys back",
+            lead.name,
+            wrong.len()
+        ));
+    }
+    for k in &wrong {
+        if !crate::metaped::resident(&k.key) {
+            crate::metaped::request(&k.key);
+        }
+        crate::metaped::equip(ped, &k.key);
+    }
+    // Space out both the requests and the equips: streaming is asynchronous, so a key that
+    // could not be equipped yet is tried again on the next window rather than every frame.
+    if let Ok(mut u) = lead.own_write_until.lock() {
+        *u = Some(now + std::time::Duration::from_millis(400));
     }
 }
 
@@ -2341,6 +2463,12 @@ fn person_tick() {
             if let Ok(mut s) = lead.shape_said.lock() {
                 s.take();
             }
+            if let Ok(mut k) = lead.kero_rebuild_at.lock() {
+                k.take();
+            }
+            if let Ok(mut k) = lead.key_fix_said.lock() {
+                k.take();
+            }
             continue;
         }
         // 0.10.29: never the local-player pointer as a fallback. With the player switched to
@@ -2428,6 +2556,9 @@ fn person_tick() {
         // `keep_fitness`): the person table does not own them.
         if let Some((ped, live, pairs)) = &live_now {
             keep_fitness(lead, now, *ped, live, pairs);
+            if kero {
+                repair_keys(lead, now, *ped, live);
+            }
         }
         // The player's own choices (0.10.10): a single piece the game applied (look of kind 1:
         // barber, Kerosene's hairstyles/cosmetics, a wardrobe piece) is kept into Vicki's
@@ -2557,6 +2688,17 @@ fn person_tick() {
                             if cats.len() >= 8 {
                                 if let Ok(mut until) = lead.kero_yield_until.lock() {
                                     *until = Some(now + std::time::Duration::from_secs(3));
+                                }
+                                // 0.2.1-tequila: a whole-look rebuild that lands on a ped already
+                                // wearing Vicki's face can leave her items with another wardrobe's
+                                // key / missing textures (mosaic skin). Mark it for `repair_keys`
+                                // once the ped is quiet. The 48-category rebuilds on a ped that
+                                // is not yet in Vicki's face (a new session / new game) are the
+                                // game's normal composition and do not need a key repair.
+                                if logic::is_vicki_face(pairs) {
+                                    if let Ok(mut at) = lead.kero_rebuild_at.lock() {
+                                        *at = Some(now);
+                                    }
                                 }
                                 person_next(lead, None, None);
                                 person_pass_say(format_args!(

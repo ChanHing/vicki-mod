@@ -1,4 +1,4 @@
-Vicki Mod Tequila 0.2.0-tequila (Tequila Native PC renderer / LarpSandwich Native / Anachronic)
+Vicki Mod Tequila 0.2.1-tequila (Tequila Native PC renderer / LarpSandwich Native / Anachronic)
 ==============================================================================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
@@ -12,7 +12,7 @@ This is a separate build line from VODKA / larp-more-better. Its names:
   DLL       for-Tequila\vicki-mod-tequila.dll
   settings  vicki-mod-tequila.ini   (beside the DLL)
   log       vicki-mod-tequila.log   (beside the DLL)
-  zip       VickyMod-Tequila-0.2.0-windows.zip
+  zip       VickyMod-Tequila-0.2.1-windows.zip
 
 Install (Tequila v1.0.0 in its Native PC renderer mode is the main target;
 game build 1.0.2.1; LarpSandwich Native v0.1.3-beta - v0.1.9-beta and
@@ -81,6 +81,20 @@ Other mods:
     around its look rebuilds; see kerosene_compat in vicki-mod-tequila.ini
     (auto / on / off, default auto). Change vicki-mod-tequila.ini, not
     vicki-mod.ini (that file belongs to the separate VODKA line).
+
+Changes in 0.2.1-tequila vs 0.2.0-tequila:
+  - Mosaic skin fix after a Kerosene whole-look rebuild (the 0.2.0 log's
+    17:58:38-18:01:15 episode, outfits filed under 0x7901081f). A rebuild of
+    >=8 categories landing on a ped that already wore Vicki's face could leave
+    her 28 face/body items with another wardrobe's 12-byte MetaPed key or with
+    their textures no longer resident; the person pass compares only
+    (category, item), so it thought everything was in place while the skin
+    showed as a mosaic until a save reload. Once the ped is quiet the mod puts
+    Vicki's known-good keys back (requesting the asset first when not resident),
+    bounded to 12 s and spaced by 400 ms. keep_fitness no longer adopts a live
+    key for the same item, so the good key survives the rebuild. Log lines:
+    "Kerosene rebuilt the look under Vicki's face; ... putting Vicki's own keys
+    back" and "Vicki's face/body keys are back in place".
 
 Changes in 0.2.0-tequila vs 0.1.3-native:
   - Renamed to the Tequila line (Tequila is now the main target): zip

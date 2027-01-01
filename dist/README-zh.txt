@@ -1,4 +1,4 @@
-Vicki Mod Tequila 0.2.0-tequila 使用说明（中文，Tequila Native PC renderer / LarpSandwich Native / Anachronic 版）
+Vicki Mod Tequila 0.2.1-tequila 使用说明（中文，Tequila Native PC renderer / LarpSandwich Native / Anachronic 版）
 ====================================================================================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，Lucia 的动作、
@@ -10,7 +10,7 @@ Vicki Mod Tequila 0.2.0-tequila 使用说明（中文，Tequila Native PC render
   DLL       for-Tequila\vicki-mod-tequila.dll
   配置      vicki-mod-tequila.ini   （与 DLL 同目录）
   日志      vicki-mod-tequila.log   （与 DLL 同目录）
-  压缩包    VickyMod-Tequila-0.2.0-windows.zip
+  压缩包    VickyMod-Tequila-0.2.1-windows.zip
 
 安装（主要适配对象：Tequila v1.0.0 的 Native PC renderer 模式；游戏版本 1.0.2.1；
 同时支持 LarpSandwich Native v0.1.3-beta – v0.1.9-beta、Anachronic v1.0.1 / v1.0.2，
@@ -66,6 +66,17 @@ LarpSandwich Native v0.1.3-beta – v0.1.9-beta / Anachronic v1.0.1 / v1.0.2（H
     0.2.0-tequila 会自动检测 Kerosene / ViceHook，让人物修正避让它的重建过程；
     可在 vicki-mod-tequila.ini 里用 kerosene_compat = auto / on / off 调整（默认 auto）。
     注意改的是 vicki-mod-tequila.ini，不是 vicki-mod.ini（后者属于 VODKA 线）。
+
+0.2.1-tequila 相对 0.2.0-tequila 的变更：
+  - 修复 Kerosene 整身重建后 Vicki 皮肤变马赛克的问题（0.2.0 实机日志 17:58:38–
+    18:01:15，服装 filed 0x7901081f；此前只能保存读档恢复）。当 ≥8 个分类的重建
+    落在已穿 Vicki 脸的 ped 上时，她的 28 个脸/身体件可能仍挂着另一套衣帽间的
+    12 字节 MetaPed key，或贴图已不在常驻内存；人物修正只比较 (分类, 件)，误判为
+    “已经在位”，于是画面显示马赛克。现在 ped 安静后会用快照里正确的 key 重新穿上
+    （未常驻时先请求加载），最多持续 12 秒、每次间隔 400 ms，不与 Kerosene 打架；
+    keep_fitness 也不再用同件的实时 key 覆盖快照 key。日志关键字：
+    "Kerosene rebuilt the look under Vicki's face; ... putting Vicki's own keys
+    back"、"Vicki's face/body keys are back in place"。
 
 0.2.0-tequila 相对 0.1.3-native 的变更：
   - 更名为 Tequila 线（Tequila 成为主要适配对象）：压缩包

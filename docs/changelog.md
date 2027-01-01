@@ -1,9 +1,133 @@
-# Vicki Mod Native — release history
+# Vicki Mod Tequila — release history
 
-Release notes for the **Native build line** (LarpSandwich Native / Anachronic,
-Hustler engine). The VODKA / larp-more-better line is separate: branch
-`0.10.0`, latest `0.10.32`, with its own full history (0.9.x – 0.10.32) in
-that branch's `docs/changelog.md`.
+Release notes for the **Tequila build line**: **Tequila v1.0.0 (Native PC
+renderer)** is the main target since 0.2.0, with **LarpSandwich Native and
+Anachronic** (Hustler engine) still supported. Up to `0.1.3-native` the line
+was called the Native line (branch `native`, tags `native-v0.1.0` –
+`native-v0.1.3`, files `vicki-mod-native.*`); `0.2.0-tequila` renamed it to
+the Tequila line (branch `tequila`, files `vicki-mod-tequila.*`) and an old
+`vicki-mod-native.ini` is copied to the new name once. The VODKA /
+larp-more-better line is separate: branch `0.10.0`, latest `0.10.32`, with
+its own full history (0.9.x – 0.10.32) in that branch's
+`docs/changelog.md`.
+
+## 0.2.0-tequila
+
+Renamed to the Tequila line (Tequila is now the main target), fitness / body
+shape fix (working out changes Vicki's body), Kerosene anti-conflict
+adaptation (prompted by the `jianyi.txt` report in `dist/for-Tequila`,
+Kerosene 0.15.0-alpha + Vicki Mod, hair misalignment while driving) and
+Tequila v1.0.0 (Native PC renderer) support. Package
+`VickyMod-Tequila-0.2.0-windows.zip`; tag `tequila-v0.2.0` (pending).
+
+- **Tequila line rename**: zip `VickyMod-Tequila-0.2.0-windows.zip`; dist
+  folder `for-Tequila/`; DLL `vicki-mod-tequila.dll`; settings
+  `vicki-mod-tequila.ini`; log `vicki-mod-tequila.log`; installer
+  `Install for Tequila.cmd` (Tequila root `mods\` first, still accepts
+  LarpSandwich / Anachronic `bin\mods`); window title and log header
+  `Vicki Mod Tequila`; version `0.2.0-tequila`; branch `tequila`; tags
+  `tequila-v*`. On first load, if `vicki-mod-tequila.ini` is missing and
+  `vicki-mod-native.ini` is beside the DLL, the old file is copied over once
+  (so existing users keep `menu_key`, looks, `kerosene_compat`, ...).
+- **Fitness / body shape fix**: the game keeps the lead's workout result in
+  the live MetaPed body-shape slot `1e047664` and in the body layers
+  (`bodyuppers` / `bodylowers`). The person pass forced Vicki's snapshot body
+  layers back over the fit variant, and an outfit re-application put the
+  look's stock default shape over a fit shape, so muscle never changed. The
+  mod now adopts a non-stock Vicki body-layer piece from the live ped, adopts
+  a new non-default live shape (a workout rebuild), and puts a held fit shape
+  back with `DirectEquipItem` (250 ms limit) when an outfit resets it to a
+  stock default (`9d40f390` / `60b2aa8f` / `8595c4c1`); `1e047664` is never in
+  the 28-piece person table, never forced, never removed. A fresh session
+  takes the shape from the rebuilt ped. Log lines: `body shape 1e047664:...
+  taken as the live fitness shape`, `the game changed the body shape
+  (fitness) to ...: kept`, `the outfit reset the body shape to ...; the
+  fitness shape ... put back`, `body layer ...:... from the game kept as
+  Vicki's fitness body`. Unit tests: 14 in `vicki-logic`.
+
+- **Tequila v1.0.0 (Native PC renderer)** (source-checked against
+  `recompdev/tequila` commit `4d90112`, release `v1.0.0`,
+  build `e5ae11a553eb-20261230034931`): Tequila Native's
+  `system/program.rs` makes `native\tequila.exe` from the user's 1.0.2.1
+  copy without moving a byte of the original (two sections `.pcdata` /
+  `.pctext` are appended, magic `HUSTLER2`, entry points at `tequila_start`
+  in `tequila_native.dll`), so every game RVA is unchanged. Full-text scan of
+  Tequila's patch tables (`larp-game`'s 150+ hook sites and the engine's
+  detours) found zero occurrences of this mod's five hook RVAs
+  (`0x2778520`, `0xdc3fb0`, `0x26738d0`, `0x21f1fe4`, `0xc4ce10`) and none
+  within 0x80 bytes; the only shared engine function is the critical-section
+  lock `0x4b40`, which Tequila detours for its spin fix but which this mod
+  only calls by address (the detour preserves its semantics). Tequila loads
+  `mods\*.dll` (`mods\all-off.txt` / `LARP_NO_MODS=1` disable) on its main
+  thread before its own hooks; the `tequila.exe` main module passes the
+  module-list + `code_ready` lookup, so all four places install as on
+  Hustler. Tequila Classic runs the console version (no 1.0.2.1 x64 image)
+  and is not supported — the mod stays off there.
+- **Default menu key F5 → Home** (ini_version 10 → 11): F5 is the WorldSmith
+  trainer's camera toggle, a live Hustler hotkey (F5-F10) and Tequila Native's
+  on-foot toggle, so the default could only work by suppressing the host's key.
+  The default is now **Home**, which neither Hustler hosts nor Tequila Native
+  bind. Old ini files still carrying the old default `menu_key = F5` are moved
+  to Home once on load (set `menu_key = F5` again in-game or in the file to
+  keep F5; the window-message shield still protects it). The menu's Menu key
+  row and the ini header note this.
+- **Tequila adaptation**: `is_tequila()` detects `tequila_native.dll`; the
+  log names `Tequila Native PC renderer`. Tequila Native handles F5 as its
+  on-foot toggle (and F6 cursor lock / F8 camera auto-center / F10 settings)
+  inside the game window's message procedure, which an IAT-only key shield
+  cannot see. The same `WH_GETMESSAGE` shield used for Hustler's hotkeys is
+  now placed for Tequila too (retried every ~2 s until it succeeds), as a
+  second line behind Home: a player who rebinds the menu key to F5 still
+  opens/closes the menu without toggling Tequila's on-foot mode; menu keys
+  remain hidden through the IAT pass as well (`tequila-input` uses
+  `GetAsyncKeyState` through its own imports). The DLL's bytes carry none of
+  Tequila's job-code guard constants, so Tequila's job-system hooks are not
+  turned off.
+- **Modmee coexistence note** (0.2.0-tequila): Modmee Character Editor is a
+  VISE plugin that also writes the lead's face/body and defaults to F5; a
+  light module check (`modmee`) logs one line once so a player does not run
+  two Vicki providers at the same time. No behavioral change: this mod keeps
+  its Vicki look; Home avoids Modmee's F5. Modmee's broad sliders, body/hair/
+  makeup/tattoo editors and custom-clothing tools are deliberately not
+  absorbed (Kerosene / the game own hair and bones, and this line is a
+  dedicated Vicki swap, not a general editor).
+
+- **Finding**: the report's guess that both mods edit hair and bones is not
+  what this DLL does. Since 0.10.22 the mod never adds, removes or replaces
+  hair, hair colour, hair layers or headwear, and since 0.9.16 it has no
+  body-shape/height/bone controls; its five hook RVAs
+  (`0x2778520`, `0xdc3fb0`, `0x26738d0`, `0x21f1fe4`, `0xc4ce10`) do not
+  overlap Kerosene 0.15.0's bodyshape/pose hooks (`0x04DA4DB0`, `0x04DA5740`,
+  `0x048ADB00`, `0x048AB3F0`, setter `0x04F95310`). The real overlap is the
+  28 Vicki face/body MetaPed categories and the shared game equip queue
+  (`DirectEquipItem` `0x019E4E60`, used by both mods, applied asynchronously):
+  Kerosene's Restore Character / Repair Automatically / Wear Their Look /
+  wardrobe rebuilds the look, this mod's person pass and self-heal immediately
+  re-equip Vicki's 28 pieces, and Kerosene's per-frame head/neck bone work
+  (9.2 ms/frame in that log) makes a face/body swap during a driving pose show
+  up as hair/headwear misalignment. The report's other findings (wrong Series X
+  `data\7952987A` profile, 1.5 GB texture cap, 7486 finer / 6775 coarser
+  stream events, experimental `frame_generation_unlock`) are rendering-side,
+  not a mod conflict. Its `mods\vicki-mod.ini` hint is for the VODKA line; this
+  line reads `vicki-mod-tequila.ini`.
+- **Adaptation** (`kerosene_compat = auto` / `on` / `off`, default `auto`):
+  - Loaded-module detection (Toolhelp, case-insensitive `kerosene` or
+    `vicehook`), cached for 2 s so late module loads are covered. `on` forces
+    the rules, `off` restores the original timing.
+  - Whole-look bursts (≥8 MetaPed categories changed externally in one tick)
+    yield the person pass for 3 s, so Restore Character / failsafe finishes
+    before Vicki's face/body are re-applied.
+  - Own equip/remove writes are marked for 400 ms, separating our async batch
+    from external changes. While Kerosene is active, any external MetaPed churn
+    within 350 ms defers a due pass; settle grows from 250 ms to 1.2 s
+    (1.5 s for self-heal, self-heal cooldown 5 s → 8 s), and pass retry budget
+    widens from 25 s / 90 tries to 45 s / 150 tries.
+  - The head and bones stay entirely with Kerosene / the game in every mode;
+    Vicki's face still recovers once Kerosene stops writing.
+- Checked on this machine (`cargo check` clean, 14 `vicki-logic` tests pass);
+  Windows runtime log for 0.2.0 is still pending. Compatibility scope in the
+  docs: Tequila v1.0.0 Native PC renderer (main target), LarpSandwich Native
+  v0.1.3–v0.1.9-beta, Anachronic v1.0.1/v1.0.2.
 
 ## 0.1.3-native
 

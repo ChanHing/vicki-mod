@@ -1,13 +1,18 @@
-//! Vicki Mod Native, a standalone DLL for LarpSandwich Native and Anachronic (Hustler engine):
-//! loads from `bin\mods` before any game code runs, finds the game's image in memory (the
+//! Vicki Mod Tequila, a standalone DLL for Tequila v1.0.0 (Native PC renderer, `HUSTLER2`
+//! program, the main target since 0.2.0), and also for LarpSandwich Native and Anachronic
+//! (Hustler engine):
+//! loads from `mods` (or `bin\mods`) before any game code runs, finds the game's image in memory (the
 //! original 1.0.2.1 game code inside the host's converted program), places its hooks ("a lead wears", `wears`), reads its
-//! settings from `vicki-mod-native.ini` (`settings`), and has a menu on F5 (`ui`, with `iat`
+//! settings from `vicki-mod-tequila.ini` (`settings`), and has a menu on Home (`ui`, with `iat`
 //! hiding its keys from the host's input and the game while it is open).
 //!
-//! This is its own build line, separate from the VODKA / larp-more-better line (branch
-//! `0.10.0`): its version carries `-native` and its files are named `vicki-mod-native.*`.
+//! This is its own build line (branch `tequila`), separate from the VODKA / larp-more-better
+//! line (branch `0.10.0`): its version carries `-tequila` and its files are named
+//! `vicki-mod-tequila.*`. 0.2.0-tequila renamed the old Native line and dropped the old
+//! `vicki-mod-native.*` names; an old `vicki-mod-native.ini` beside the DLL is copied to the
+//! new name once on first load.
 //!
-//! The log is `vicki-mod-native.log` beside this DLL.
+//! The log is `vicki-mod-tequila.log` beside this DLL.
 
 #![allow(non_snake_case, static_mut_refs, clippy::missing_safety_doc)]
 
@@ -28,7 +33,7 @@ use std::ffi::c_void;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering as AtomicOrdering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -53,13 +58,16 @@ use windows_sys::Win32::System::Threading::{
 };
 
 
-const VERSION: &str = "0.1.3-native";
+const VERSION: &str = "0.2.0-tequila";
 
-/// The Native build's own file names beside the DLL (kept apart from the VODKA/lmb line).
-pub(crate) const INI_FILE: &str = "vicki-mod-native.ini";
-pub(crate) const LOG_FILE: &str = "vicki-mod-native.log";
+/// The Tequila build's own file names beside the DLL (kept apart from the VODKA/lmb line).
+pub(crate) const INI_FILE: &str = "vicki-mod-tequila.ini";
+pub(crate) const LOG_FILE: &str = "vicki-mod-tequila.log";
 
-/// The log grows to at most this much before it is rolled over to `vicki-mod-native.log.1`.
+/// The old Native-line settings file, read once to seed the Tequila one after the 0.2.0 rename.
+pub(crate) const OLD_INI_FILE: &str = "vicki-mod-native.ini";
+
+/// The log grows to at most this much before it is rolled over to `vicki-mod-tequila.log.1`.
 const LOG_LIMIT: u64 = 2 << 20;
 
 /// The game this is for: game_scarlett_master.exe of the Xbox version 1.0.2.1, by its PE header.
@@ -99,6 +107,17 @@ pub(crate) fn host_thread() -> u32 {
 /// (`hustler_game.dll`) reads keys and pads through its own imports rather than the game's.
 pub(crate) fn is_hustler() -> bool {
     let name: Vec<u16> = "hustler_game.dll\0".encode_utf16().collect();
+    !unsafe { GetModuleHandleW(name.as_ptr()) }.is_null()
+}
+
+/// Tequila v1.0.0 in its Native PC renderer mode: the game's program is the generated
+/// `native\tequila.exe` (the original 1.0.2.1 bytes with `.pcdata`/`.pctext` added at its end,
+/// marked HUSTLER2), and `tequila_native.dll` is the layer it starts through and stays loaded.
+/// Its input layer reads the game window's key messages as well as `GetAsyncKeyState`, so the
+/// Hustler message shield is used for it too; `tequila_native.dll` is in the process before
+/// any mod loads. Classic Tequila runs the console version instead and never gets this far.
+pub(crate) fn is_tequila() -> bool {
+    let name: Vec<u16> = "tequila_native.dll\0".encode_utf16().collect();
     !unsafe { GetModuleHandleW(name.as_ptr()) }.is_null()
 }
 
@@ -187,7 +206,7 @@ fn header(host: &str) -> String {
     let ok = unsafe { GlobalMemoryStatusEx(&mut mem) } != 0;
     let ram = if ok { format!("; {} GiB of RAM", mem.ullTotalPhys / (1 << 30)) } else { String::new() };
     format!(
-        "Vicki Mod Native {VERSION}\nhost: {host} (pid {})\nmachine: {} logical{}\n\
+        "Vicki Mod Tequila {VERSION}\nhost: {host} (pid {})\nmachine: {} logical{}\n\
          log: lines buffered and written in batches; rolled over at {} bytes\n\n",
         unsafe { GetCurrentProcessId() },
         sys.dwNumberOfProcessors,
@@ -339,7 +358,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         "from a mods folder".to_string()
     };
     log_part(Part::Mod, &format!(
-        "Vicki Mod Native {VERSION} loaded {how}; host {} (pid {})",
+        "Vicki Mod Tequila {VERSION} loaded {how}; host {} (pid {})",
         host.display(),
         GetCurrentProcessId()
     ));
@@ -363,6 +382,8 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     }
     if is_hustler() {
         log_part(Part::Mod, &format!("game found at 0x{game:X} (LarpSandwich Native / Anachronic, Hustler; the game's 1.0.2.1 code and places are kept)"));
+    } else if is_tequila() {
+        log_part(Part::Mod, &format!("game found at 0x{game:X} (Tequila Native PC renderer; the game's 1.0.2.1 code and places are kept)"));
     } else {
         log_part(Part::Mod, &format!("game found at 0x{game:X} (game_scarlett_master.exe 1.0.2.1)"));
     }
@@ -382,7 +403,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
                     // write_live rolls back anything already written (see its Err text), so
                     // the game runs unchanged; the menu and every-frame work stay off with it.
                     log_part(Part::Hook, &format!("the hooks were NOT placed, the mod stays off: {e}"));
-                    log_part(Part::Mod, "the mod is off: no menu (F5) and no every-frame work was started");
+                    log_part(Part::Mod, "the mod is off: no menu (Home) and no every-frame work was started");
                 }
             }
             break;
@@ -397,7 +418,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
     // memory took over a minute and changed only copies the game does not dress her from (seen
     // on 2026-12-05); look 14's plain skin comes as its own look 15, by the game's composer, in
     // a later version.
-    // The menu (F5), with the menu's keys hidden from the game while it is open.
+    // The menu (Home by default), with the menu's keys hidden from the game while it is open.
     // 0.1.3-native: Anachronic maps `hustler_game.dll` only when the title starts, after this
     // first IAT pass. `install()` is idempotent, so the loop below repeats it for a bounded
     // window and logs again only if the set of redirected imports changes.
@@ -459,6 +480,92 @@ pub(crate) unsafe fn module_bases() -> Vec<usize> {
     }
     unsafe { CloseHandle(snap) };
     bases
+}
+
+/// 0.1.4-native: whether Kerosene (always loaded with `ViceHook.dll`) is in this process.
+/// Cached for two seconds at a time: a mod loader can map it after this DLL, so a single
+/// check at startup is not enough, while scanning on every game frame would be wasteful.
+/// 0 = unchecked, 1 = present, 2 = absent.
+static KEROSENE: AtomicU8 = AtomicU8::new(0);
+static KEROSENE_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn module_named(needles: &[&str]) -> bool {
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W,
+        TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32,
+    };
+    let mut found = false;
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
+        if !snap.is_null() && snap != INVALID_HANDLE_VALUE {
+            let mut e: MODULEENTRY32W = std::mem::zeroed();
+            e.dwSize = std::mem::size_of::<MODULEENTRY32W>() as u32;
+            if Module32FirstW(snap, &mut e) != 0 {
+                loop {
+                    let name = format!(
+                        "{} {}",
+                        String::from_utf16_lossy(&e.szModule),
+                        String::from_utf16_lossy(&e.szExePath),
+                    ).to_ascii_lowercase();
+                    if needles.iter().any(|n| name.contains(n)) {
+                        found = true;
+                        break;
+                    }
+                    if Module32NextW(snap, &mut e) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snap);
+        }
+    }
+    found
+}
+
+pub(crate) fn kerosene_present() -> bool {
+    let now = Instant::now();
+    if let Ok(mut at) = KEROSENE_CHECK.lock() {
+        if let Some(t) = *at {
+            if now.saturating_duration_since(t) < Duration::from_secs(2) {
+                return KEROSENE.load(AtomicOrdering::Relaxed) == 1;
+            }
+        }
+        *at = Some(now);
+    }
+    let found = module_named(&["kerosene", "vicehook"]);
+    KEROSENE.store(if found { 1 } else { 2 }, AtomicOrdering::Relaxed);
+    found
+}
+
+/// 0.1.4-native: whether Modmee Character Editor (`modmee.asi`, a VISE plugin) is loaded.
+/// Cached for two seconds like Kerosene. Used only for a one-line coexistence note: Modmee
+/// can give the lead another person's whole look, which overlaps this mod's face/body pass;
+/// the two should not be used as two Vicki providers at once.
+static MODMEE: AtomicU8 = AtomicU8::new(0);
+static MODMEE_CHECK: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub(crate) fn modmee_present() -> bool {
+    let now = Instant::now();
+    if let Ok(mut at) = MODMEE_CHECK.lock() {
+        if let Some(t) = *at {
+            if now.saturating_duration_since(t) < Duration::from_secs(2) {
+                return MODMEE.load(AtomicOrdering::Relaxed) == 1;
+            }
+        }
+        *at = Some(now);
+    }
+    let found = module_named(&["modmee"]);
+    MODMEE.store(if found { 1 } else { 2 }, AtomicOrdering::Relaxed);
+    found
+}
+
+/// Whether the Kerosene conflict-avoidance rules apply right now.
+pub(crate) fn kerosene_coexist() -> bool {
+    match settings::kerosene_compat() {
+        1 => true,
+        2 => false,
+        _ => kerosene_present(),
+    }
 }
 
 /// Walks this process's memory for the start of a mapped image whose PE header is the game's.

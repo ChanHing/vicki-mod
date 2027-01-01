@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "vicki-logic"
-version = "0.1.3-native"
+version = "0.2.0-tequila"
 
 [[package]]
 name = "vicki-mod"
-version = "0.1.3-native"
+version = "0.2.0-tequila"
 dependencies = [
  "vicki-logic",
  "windows-sys",

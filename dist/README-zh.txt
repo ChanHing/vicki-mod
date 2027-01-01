@@ -1,5 +1,5 @@
-Vicki Mod Native 0.1.3-native 使用说明（中文，LarpSandwich Native / Anachronic，Hustler 版）
-========================================================================================
+Vicki Mod Tequila 0.2.0-tequila 使用说明（中文，Tequila Native PC renderer / LarpSandwich Native / Anachronic 版）
+====================================================================================================
 
 以 Vicki 替代 Lucia 玩整个游戏：她的脸、雀斑、纹身、发型和服装，Lucia 的动作、
 语音、手机、剧情和过场动画保持不变。Jason 保持原样。核心功能与 VODKA/lmb 0.10.32
@@ -7,18 +7,40 @@ Vicki Mod Native 0.1.3-native 使用说明（中文，LarpSandwich Native / Anac
 模型/ped 等待、4 个“全有或全无”钩子、配置热重载、local_player 缓存过期兜底。
 
 本版本是独立于 VODKA / larp-more-better 的构建线，文件命名区分如下：
-  DLL       for-LarpSandwichNative\vicki-mod-native.dll
-  配置      vicki-mod-native.ini   （与 DLL 同目录）
-  日志      vicki-mod-native.log   （与 DLL 同目录）
-  压缩包    VickyMod-Native-0.1.3-windows.zip
+  DLL       for-Tequila\vicki-mod-tequila.dll
+  配置      vicki-mod-tequila.ini   （与 DLL 同目录）
+  日志      vicki-mod-tequila.log   （与 DLL 同目录）
+  压缩包    VickyMod-Tequila-0.2.0-windows.zip
 
-安装（LarpSandwich Native v0.1.3-beta – v0.1.9-beta，或 Anachronic v1.0.1 / v1.0.2；
-Hustler 引擎，游戏版本 1.0.2.1；v0.1.9-beta 为源码核对，实机日志来自 v0.1.6-beta）：
-  1. 把 for-LarpSandwichNative\vicki-mod-native.dll 复制到 larp.exe 旁边的
+安装（主要适配对象：Tequila v1.0.0 的 Native PC renderer 模式；游戏版本 1.0.2.1；
+同时支持 LarpSandwich Native v0.1.3-beta – v0.1.9-beta、Anachronic v1.0.1 / v1.0.2，
+其中 v0.1.9-beta 为源码核对，实机日志来自 v0.1.6-beta）：
+
+Tequila v1.0.0（Native PC renderer，主要适配对象）：
+  - 把 for-Tequila\vicki-mod-tequila.dll 复制到 Tequila 根目录 tequila.exe
+    旁的 mods 文件夹（也可把 Tequila 根目录或 tequila.exe 拖到压缩包里的
+    “Install for Tequila.cmd”上）。启动器的 Mod Manager 也会列出并开关它；
+    mods\all-off.txt 与 LARP_NO_MODS=1 可关闭全部 mod。Tequila 也会读
+    native\mods，但根目录 mods 才是启动器管理的、始终有效的那一个。
+  - 在 Tequila 启动器里选择 Experimental: Native PC renderer（Native）。
+    Classic 模式运行的是主机版，不在支持范围：本 mod 找不到 1.0.2.1 x64 游戏镜像，
+    会自动保持关闭。
+  - Tequila Native 会从你的 1.0.2.1 游戏重新生成程序，但原版字节一个都不动
+    （只在末尾追加两节，标记 HUSTLER2），所以全部游戏地址不变；Tequila 自己的
+    钩子与本 mod 的钩子位无重叠。默认菜单键为 Home（Tequila Native 未占用），
+    开菜单不会触发 Tequila 的 F5 步行模式切换；若你手动改回 F5，窗口消息钩子仍会
+    拦住该键与菜单打开期间的按键消息。vicki-mod-tequila.ini / .log 写在 mods\ 里
+    DLL 旁边。
+  - 从旧 Native 线升级：删掉 mods\ 里的旧 vicki-mod-native.dll；旧的
+    vicki-mod-native.ini 会在首次加载时自动复制为 vicki-mod-tequila.ini，
+    原有设置保留。
+
+LarpSandwich Native v0.1.3-beta – v0.1.9-beta / Anachronic v1.0.1 / v1.0.2（Hustler）：
+  1. 把 for-Tequila\vicki-mod-tequila.dll 复制到 larp.exe 旁边的
      bin\mods 文件夹（Anachronic 为 bin\larp.exe 旁边的 bin\mods），文件名保持
-     vicki-mod-native.dll。不需要改名；不要设置 LARP_NO_MODS=1。
+     vicki-mod-tequila.dll。不需要改名；不要设置 LARP_NO_MODS=1。
   2. 最快安装：把 LarpSandwich 或 Anachronic 文件夹（或含 larp.exe 的 bin 文件夹）
-     拖到压缩包里的 “Install for LarpSandwich Native.cmd”上。安装脚本复制到 bin\mods，
+     拖到压缩包里的 “Install for Tequila.cmd”上。安装脚本复制到 bin\mods，
      larp.exe 始终加载这里（不经启动器直接运行也有效）。LarpSandwich 的 Open Mods
      Folder 打开 LarpSandwich\mods；Anachronic 启动器的 Mods 页列出并开关 bin\mods
      里的 mod；从启动器启动时也会通过 LARP_MODS_DIR 加载。
@@ -26,9 +48,10 @@ Hustler 引擎，游戏版本 1.0.2.1；v0.1.9-beta 为源码核对，实机日�
      原始代码与地址，本 mod 的钩子和按模块列表找游戏的逻辑都能用。
   4. 该宿主用自己的输入层读键盘和手柄；菜单打开时本 mod 会从宿主输入层和游戏里
      隐藏菜单键，并在菜单打开或按菜单键时通过窗口消息钩子挡住发往游戏窗口的按键
-     消息，避免触发宿主 F5–F10 热键。
-  5. 照常启动游戏。F5 打开菜单（可在 ini 的 menu_key 或菜单“菜单键”一行改键）；
-     F6 向日志写入一次只读状态快照。
+     消息，避免触发宿主热键（Hustler 的 F5–F10；Tequila Native 的 F5 步行模式切换、
+     F6 鼠标锁定切换、F8 镜头自动回正、F10 设置）。
+  5. 照常启动游戏。Home 打开菜单（可在 ini 的 menu_key 或菜单“菜单键”一行改键）；
+     菜单打开时按 F6 向日志写入一次只读状态快照。
 
 其他 mod：
   - VISE 可同时安装；本 mod 只用自己的 4 个钩子，不依赖也不使用 VISE。新版启动器
@@ -36,8 +59,50 @@ Hustler 引擎，游戏版本 1.0.2.1；v0.1.9-beta 为源码核对，实机日�
     mods\vise_loader.dll 布局会被标为 WRONG FOLDER）。经该代理加载的模块同样会被
     本 mod 的按键隐藏覆盖。
   - kerosene-protagonist-extra 的人物修正与本 mod 重叠，请二选一。
-  - Modmee character editor（VISE 插件）默认也是 F5，请改其一。
+  - Modmee character editor（VISE 插件）也占用 F5 并修改主角脸/身体：默认菜单键
+    Home 已避开 F5 冲突；0.2.0-tequila 会检测 modmee.asi 并在日志写一行提示。
+    同一时间只用一个 Vicki 提供者（不要同时保留 Modmee 的整套造型和本 mod）。
   - Kerosene 可继续共存（不要在它的 Model Changer 里选 Vicki）。
+    0.2.0-tequila 会自动检测 Kerosene / ViceHook，让人物修正避让它的重建过程；
+    可在 vicki-mod-tequila.ini 里用 kerosene_compat = auto / on / off 调整（默认 auto）。
+    注意改的是 vicki-mod-tequila.ini，不是 vicki-mod.ini（后者属于 VODKA 线）。
+
+0.2.0-tequila 相对 0.1.3-native 的变更：
+  - 更名为 Tequila 线（Tequila 成为主要适配对象）：压缩包
+    VickyMod-Tequila-0.2.0-windows.zip、文件夹 for-Tequila\、DLL
+    vicki-mod-tequila.dll、配置 vicki-mod-tequila.ini、日志
+    vicki-mod-tequila.log、安装脚本 “Install for Tequila.cmd”、窗口标题
+    “Vicki Mod Tequila”；LarpSandwich Native / Anachronic 用同一个 DLL 继续支持。
+    升级请删掉旧的 vicki-mod-native.dll；旧的 vicki-mod-native.ini 首次加载时会
+    自动复制为 vicki-mod-tequila.ini（设置保留）。
+  - Kerosene 防冲突适配。头发、发色、发丝层、头饰和骨骼本来就完全交给
+    Kerosene / 游戏；真正重叠的是 Vicki 的 28 个脸/身体 MetaPed 分类，以及
+    双方共用的游戏异步 DirectEquipItem 队列。检测到 Kerosene 后：单次外部
+    改动 ≥8 个分类（Restore Character / 自动修复 / Wear Their Look / 衣帽间）
+    让人物修正避让 3 秒；外部改动后 350 ms 内不写 ped；稳定等待从 250 ms
+    提到 1.2 秒（自愈 1.5 秒、冷却 8 秒），重试预算放宽到 45 秒 / 150 次。
+    ped 安静后 Vicki 的脸仍会自动恢复；kerosene_compat = off 可恢复旧时序。
+  - 新增 Tequila v1.0.0（Native PC renderer）支持：识别 tequila_native.dll，日志写明
+    “Tequila Native PC renderer”；Tequila 自己的钩子不受影响（RVA 无重叠，job 钩子
+    保持开启）。Tequila 的 F5 步行模式切换 / F6 鼠标锁定 / F8 镜头自动回正读自游戏
+    窗口按键消息；窗口消息钩子仍会在菜单打开或按菜单键时挡住它们。安装见上文
+    Tequila 一节；Classic 模式不支持。
+  - 默认菜单键从 F5 改为 Home：F5 在 Hustler 宿主（F5–F10）、Tequila Native
+    （F5 步行模式切换）和 WorldSmith 修改器上都已被占用，Home 两边都未绑定。
+    旧 ini（包括从 vicki-mod-native.ini 复制来的旧 Native 0.1.x 配置）里仍是
+    menu_key = F5 的文件首次加载时会自动迁到 Home（ini_version 11）；
+    想保留 F5 可在菜单或 ini 里改回。
+  - 修复锻炼/体型不生效：力量/体重锻炼后身体不再没有任何变化。游戏把锻炼结果放在
+    实时 MetaPed 体型槽 1e047664 里，并在重建身体时把身体层 bodyuppers/bodylowers
+    换成健身版；此前人物修正会用快照里的 Vicki 身体层覆盖回去，服装重新套用又会把
+    服装表里的默认体型件（Vicki 60b2aa8f / Lucia 9d40f390）盖在健身体型上。现在：
+    实时 ped 上非 Lucia/Jason 原版的身体层会采纳进快照；实时 1e047664 件会被记住，
+    游戏给出新的非默认体型（锻炼重建）就采纳，若被服装重置回默认件则把记住的健身
+    体型重新穿回（DirectEquipItem）。1e047664 不属于 28 件人物表，永不强塞、永不
+    移除；每次新会话从重建后的 ped 重新采纳体型。日志关键字："body shape
+    1e047664:..."、"the game changed the body shape (fitness)"、"the outfit
+    reset the body shape"。
+  - 实机日志待验证。
 
 0.1.3-native 相对 0.1.2-native 的变更：
   - 合并 Anachronic v1.0.1 / v1.0.2 支持到 Native 线：同一 Hustler 引擎、同一游戏

@@ -1,5 +1,5 @@
-Vicki Mod Native 0.1.3-native (LarpSandwich Native / Anachronic, Hustler)
-========================================================================
+Vicki Mod Tequila 0.2.0-tequila (Tequila Native PC renderer / LarpSandwich Native / Anachronic)
+==============================================================================================
 
 Play the whole game as Vicki in place of Lucia: her own face, freckles, tattoos,
 hair and outfits, with Lucia's moves, voice, phone, missions and cutscenes
@@ -9,18 +9,44 @@ Auto), pre-loaded looks, bounded model/ped wait, 4 all-or-nothing hooks, hot
 config, stale local-player fallback.
 
 This is a separate build line from VODKA / larp-more-better. Its names:
-  DLL       for-LarpSandwichNative\vicki-mod-native.dll
-  settings  vicki-mod-native.ini   (beside the DLL)
-  log       vicki-mod-native.log   (beside the DLL)
-  zip       VickyMod-Native-0.1.3-windows.zip
+  DLL       for-Tequila\vicki-mod-tequila.dll
+  settings  vicki-mod-tequila.ini   (beside the DLL)
+  log       vicki-mod-tequila.log   (beside the DLL)
+  zip       VickyMod-Tequila-0.2.0-windows.zip
 
-Install (LarpSandwich Native v0.1.3-beta - v0.1.9-beta, or Anachronic v1.0.1 /
-v1.0.2; Hustler engine, game build 1.0.2.1):
-  1. Copy for-LarpSandwichNative\vicki-mod-native.dll into bin\mods beside
+Install (Tequila v1.0.0 in its Native PC renderer mode is the main target;
+game build 1.0.2.1; LarpSandwich Native v0.1.3-beta - v0.1.9-beta and
+Anachronic v1.0.1 / v1.0.2 are also supported):
+
+Tequila v1.0.0 (Native PC renderer, main target):
+  - Copy for-Tequila\vicki-mod-tequila.dll into the mods folder beside
+    tequila.exe in the Tequila root folder (or drag the Tequila root folder /
+    tequila.exe onto "Install for Tequila.cmd" in this package). The launcher's
+    Mod Manager also lists and toggles it; mods\all-off.txt and LARP_NO_MODS=1
+    turn mods off. Tequila reads native\mods too, but the root mods folder is
+    the one the launcher manages and the one that always works.
+  - In the Tequila launcher choose Experimental: Native PC renderer (Native).
+    Classic runs the console version of the game and is NOT supported: this
+    mod finds no 1.0.2.1 x64 game image there and stays off.
+  - Tequila Native rebuilds the game program from your 1.0.2.1 copy with the
+    original bytes untouched (two sections appended, HUSTLER2), so all game
+    addresses are the same. Tequila's own hooks do not overlap this mod's
+    hook sites. Home is the menu key (unbound in Tequila Native), so opening
+    the menu does not trigger Tequila's F5 on-foot toggle. If you rebind the
+    menu key to F5, the window-message shield still stops the toggle on that
+    key and while the menu is open. vicki-mod-tequila.ini / .log are written
+    beside the DLL in mods\.
+  - Upgrading from the Native line: delete the old vicki-mod-native.dll from
+    mods\; an existing vicki-mod-native.ini is copied to vicki-mod-tequila.ini
+    once on first load, so your settings are kept.
+
+LarpSandwich Native v0.1.3-beta - v0.1.9-beta / Anachronic v1.0.1 / v1.0.2
+(Hustler):
+  1. Copy for-Tequila\vicki-mod-tequila.dll into bin\mods beside
      larp.exe (Anachronic: beside bin\larp.exe), keeping the name
-     vicki-mod-native.dll. No renaming; do not set LARP_NO_MODS=1.
+     vicki-mod-tequila.dll. No renaming; do not set LARP_NO_MODS=1.
   2. Quick install: drag your LarpSandwich or Anachronic folder (or its bin
-     folder with larp.exe) onto "Install for LarpSandwich Native.cmd" in this
+     folder with larp.exe) onto "Install for Tequila.cmd" in this
      package. It copies to bin\mods, which larp.exe always loads (also without
      the launcher). LarpSandwich's Open Mods Folder opens LarpSandwich\mods
      and Anachronic's launcher Mods page lists bin\mods; both are loaded when
@@ -32,9 +58,12 @@ v1.0.2; Hustler engine, game build 1.0.2.1):
   4. The host reads keyboard and pads through its own input layer; while the
      menu is open, menu keys are hidden from that layer and from the game, and
      a window-message hook keeps the game window's key messages from the
-     host's F5-F10 hotkeys while the menu is open or its menu key is pressed.
-  5. Start the game as usual. F5 opens the menu (rebindable in the ini or the
-     Menu key row); F6 writes a read-only state snapshot to the log.
+     host's hotkeys (Hustler F5-F10; Tequila Native's F5 on-foot toggle, F6
+     cursor lock, F8 auto-center, F10 settings) while the menu is open or its
+     menu key is pressed.
+  5. Start the game as usual. Home opens the menu (rebindable in the ini or the
+     Menu key row); F6 while the menu is open writes a read-only state snapshot
+     to the log.
 
 Other mods:
   - VISE runs alongside; this mod keeps its own four hooks and does not require
@@ -43,8 +72,59 @@ Other mods:
     FOLDER). Input hiding covers modules that come through that proxy too.
   - kerosene-protagonist-extra overlaps this mod's face/body work: pick one
     Vicky provider.
-  - Modmee character editor (VISE plugin) also uses F5: rebind one of them.
+  - Modmee character editor (VISE plugin) also uses F5 and edits the leads'
+    face/body: the default Home menu key avoids the F5 clash, and 0.2.0-tequila
+    detects modmee.asi and logs a one-line note. Use one Vicki provider at a
+    time (do not keep a Modmee whole look and this mod active together).
   - Kerosene can stay installed (do not pick Vicki in its Model Changer).
+    0.2.0-tequila detects Kerosene / ViceHook and paces Vicki's person pass
+    around its look rebuilds; see kerosene_compat in vicki-mod-tequila.ini
+    (auto / on / off, default auto). Change vicki-mod-tequila.ini, not
+    vicki-mod.ini (that file belongs to the separate VODKA line).
+
+Changes in 0.2.0-tequila vs 0.1.3-native:
+  - Renamed to the Tequila line (Tequila is now the main target): zip
+    VickyMod-Tequila-0.2.0-windows.zip, folder for-Tequila\, DLL
+    vicki-mod-tequila.dll, settings vicki-mod-tequila.ini, log
+    vicki-mod-tequila.log, installer "Install for Tequila.cmd", window title
+    "Vicki Mod Tequila". LarpSandwich Native / Anachronic stay supported with
+    the same DLL. Delete the old vicki-mod-native.dll; an old
+    vicki-mod-native.ini beside the DLL is copied to vicki-mod-tequila.ini
+    once on first load (settings kept).
+  - Kerosene anti-conflict adaptation. The head (hair, colour, layers,
+    headwear) and bones were already left to Kerosene / the game; the shared
+    surface is Vicki's 28 face/body MetaPed categories and the game's
+    asynchronous DirectEquipItem queue, which both mods use. With Kerosene
+    detected, a whole-look rebuild (>=8 categories) yields the person pass for
+    3 s, external MetaPed churn defers a due pass by at least 350 ms, settle
+    grows to 1.2 s (self-heal 1.5 s / 8 s cooldown), and the retry budget
+    widens to 45 s / 150 tries. Vicki's face still recovers when the ped is
+    quiet. kerosene_compat = off restores the previous timing.
+  - Tequila v1.0.0 (Native PC renderer) support: detects tequila_native.dll,
+    logs "Tequila Native PC renderer", and leaves Tequila's own hooks untouched
+    (no RVA overlap; Tequila's job hooks stay on). Tequila's F5 on-foot
+    toggle / F6 cursor lock / F8 auto-center are read from the game window's
+    key messages; the window-message shield still blocks them while the menu
+    is open or the menu key is pressed. See the Tequila section above for
+    install; Classic mode is not supported.
+  - Default menu key is now Home instead of F5, which is a live hotkey on
+    Hustler hosts (F5-F10) and Tequila Native (F5 on-foot toggle) and the
+    WorldSmith trainer's camera toggle. Home is unbound in both hosts. Existing
+    ini files (including an old Native 0.1.x vicki-mod-native.ini copied over)
+    with menu_key = F5 are moved to Home once (ini_version 11); rebind in the
+    menu or the ini if you prefer F5.
+  - Fitness / body shape fix: working out now changes Vicki's body. The game
+    keeps fitness in the live MetaPed body-shape slot 1e047664 and switches
+    the body layers (bodyuppers/bodylowers) to the fit variant; the person
+    pass used to force Vicki's snapshot body layers back and an outfit
+    re-application overwrote a fit shape with the look's stock default. The
+    mod now adopts a non-stock Vicki body variant from the live ped, adopts a
+    new non-default shape from the game, and puts a held fit shape back when
+    an outfit resets it to a stock default (1e047664 is never in the 28-piece
+    person table, never forced, never removed). See the log lines "body
+    shape 1e047664:...", "the game changed the body shape (fitness)",
+    "the outfit reset the body shape".
+  - Runtime verification on Windows is pending.
 
 Changes in 0.1.3-native vs 0.1.2-native:
   - Anachronic v1.0.1 / v1.0.2 support merged into this line: same Hustler

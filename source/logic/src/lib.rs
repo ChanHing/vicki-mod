@@ -33,6 +33,50 @@ pub const LUCIA_BODY: [u32; 28] = [
 /// The default pack every ordinary MetaPed piece comes from.
 pub const DEFAULT_PACK: u32 = 0x44e2_1c90;
 
+/// 0.1.4-native: the body-shape slot (Modmee's `shape_slot`, category `body shape`). The game
+/// keeps the lead's fitness / physique shape here, not in Vicki's person table: it is live
+/// appearance (Modmee: "Fitness is part of the live appearance"), so it is never forced from
+/// the snapshot and never removed.
+pub const SHAPE_CAT: u32 = 0x1e04_7664;
+
+/// The two body layers (bodyuppers, bodylowers): Vicki's skin pieces. The game switches them
+/// to the fitness variant of the lead's body, so a live piece in these categories that is not
+/// one of the stock lead bodies' own pieces is kept (adopted into the snapshot).
+pub const BODY_CATS: [u32; 2] = [0x3817_131d, 0x4492_5bfd];
+
+/// The stock body-layer pieces of Lucia and Jason (game 1.0.2.1): on a ped dressed as Vicki
+/// they are the other lead's body, not a Vicki fitness variant. From Modmee's `body_finish.hpp`
+/// zone map (upper/lower variants of both leads).
+#[rustfmt::skip]
+pub const FOREIGN_BODY: [u32; 14] = [
+    0x492e_ee75, 0x5ca5_6403, 0x6675_a3a8,             // Lucia bodyuppers variants
+    0x07d2_7af3, 0xc692_bc3f, 0x06be_d6f8, 0xdc18_0dce, // Lucia bodylowers variants
+    0xb9ba_b173, 0x3799_c88d, 0x2dfa_d671,             // Jason bodyuppers variants
+    0x2578_9079, 0xa653_999b, 0x6d06_9bf3, 0xe13a_2b84, // Jason bodylowers variants
+];
+
+/// The stock default body-shape pieces of Lucia, Vicki and Jason (the story tables' shape
+/// piece). An outfit re-application can reset a fit ped to one of these; a non-default shape
+/// held from live is put back instead.
+pub const DEFAULT_SHAPE: [u32; 3] = [0x9d40_f390, 0x60b2_aa8f, 0x8595_c4c1];
+
+/// Whether a live body-layer piece may be adopted as Vicki's current body variant: anything
+/// but a stock Lucia/Jason body piece (and never an empty item).
+pub fn body_adoptable(item: u32) -> bool {
+    item != 0 && !FOREIGN_BODY.contains(&item)
+}
+
+/// Whether a body-shape piece is one of the stock defaults.
+pub fn is_default_shape(item: u32) -> bool {
+    DEFAULT_SHAPE.contains(&item)
+}
+
+/// Whether a live body-shape piece looks like an outfit reset: the held shape is a fitness
+/// (non-default) one and live went back to a stock default.
+pub fn shape_reset(live: u32, held: u32) -> bool {
+    live != held && DEFAULT_SHAPE.contains(&live) && !DEFAULT_SHAPE.contains(&held)
+}
+
 /// One of Vicki's person categories: the MetaPed category hash (`definition + 0x54`) and the
 /// item (`definition + 0x50`) of Vicki's own piece in it, from her last look without the four
 /// `BASE_SKIN_OFF` clothes (the 32-piece base skin, read from the 2026-12-16 metaped dumps).
@@ -423,5 +467,41 @@ mod tests {
         assert_eq!(pack_arg(DEFAULT_PACK), 0);
         assert_eq!(pack_arg(0x0265_94cd), 0x0265_94cd);
         assert_eq!(pack_arg(0), 0);
+    }
+
+    /// 0.1.4-native: the body-shape (fitness) slot is never part of Vicki's person table and
+    /// the person diff never adds or removes it, whatever piece live holds.
+    #[test]
+    fn fitness_shape_is_never_touched_by_the_person_diff() {
+        assert!(VICKI_PERSON.iter().all(|p| p.cat != SHAPE_CAT));
+        let mut live = live_from(&VICKI_PERSON);
+        live.push((SHAPE_CAT, 0x1234_5678)); // a non-default (fit) shape piece
+        let diff = person_diff(&live, &VICKI_PERSON);
+        assert!(diff.is_empty(), "{diff:?}");
+        assert!(diff.remove.iter().all(|&(c, _)| c != SHAPE_CAT));
+        assert!(diff.add.iter().all(|p| p.cat != SHAPE_CAT));
+    }
+
+    /// Fitness body layers: a non-stock Vicki body variant is adopted; Lucia's and Jason's own
+    /// stock body pieces are not.
+    #[test]
+    fn body_variants_are_adopted_but_the_other_leads_bodies_are_not() {
+        for item in FOREIGN_BODY {
+            assert!(!body_adoptable(item), "{item:08x} is a stock lead body");
+        }
+        for item in [VICKI_PERSON[0].item, VICKI_PERSON[1].item, 0x1234_5678] {
+            assert!(body_adoptable(item), "{item:08x} is a Vicki body variant");
+        }
+        assert!(!body_adoptable(0));
+    }
+
+    /// A reset to a stock default shape is told apart from a new fitness shape.
+    #[test]
+    fn shape_reset_only_catches_a_fall_back_to_a_default_shape() {
+        assert!(shape_reset(0x60b2_aa8f, 0x1234_5678)); // Vicki's default overwrote a fit shape
+        assert!(shape_reset(0x9d40_f390, 0x1234_5678)); // Lucia's default
+        assert!(!shape_reset(0x2345_6789, 0x1234_5678)); // another fit shape: the game moved on
+        assert!(!shape_reset(0x9d40_f390, 0x60b2_aa8f)); // default to default
+        assert!(!shape_reset(0x1234_5678, 0x1234_5678)); // unchanged
     }
 }

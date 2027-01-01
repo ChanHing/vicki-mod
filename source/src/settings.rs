@@ -1,5 +1,5 @@
-//! The mod's settings: `vicki-mod-native.ini` beside the DLL, read again every second while the game
-//! runs, and set from the F5 menu (which writes the file). For each of the two leads: which
+//! The mod's settings: `vicki-mod-tequila.ini` beside the DLL, read again every second while the game
+//! runs, and set from the menu (which writes the file). For each of the two leads: which
 //! character's look they wear, and which of that character's looks.
 
 use std::path::PathBuf;
@@ -206,6 +206,10 @@ static PASS_HAND_MS: AtomicU64 = AtomicU64::new(1500);
 /// the game / Kerosene): logs a lost Vicki face anchor. `selftest_ms` is how often it runs.
 static SELFTEST: AtomicBool = AtomicBool::new(true);
 static SELFTEST_MS: AtomicU64 = AtomicU64::new(2000);
+/// 0.1.4-native: Kerosene coexistence. `auto` (0) turns on the conflict-avoidance rules
+/// whenever Kerosene / ViceHook is loaded in this process; `on` (1) forces them, `off` (2)
+/// disables them. The rules only pace Vicki's person pass — they never disable the mod.
+static KEROSENE_COMPAT: AtomicU8 = AtomicU8::new(0);
 /// Whether Lucia has ever played as another character with this settings file. Only then does
 /// the mod give her her own look back when she is herself again (`wears::Lead::worn`, "the way
 /// back"). Before alpha 1.3.1 that ran for everyone, also with nothing chosen yet: a report of
@@ -221,11 +225,11 @@ static FILE: Mutex<()> = Mutex::new(());
 static LAST_META: Mutex<Option<(SystemTime, u64)>> = Mutex::new(None);
 
 /// The key that opens and closes the menu: F1 to F12, a letter, a digit, a numpad key, or a
-/// Windows virtual-key code (`menu_key = F8`, `menu_key = 0x77`). F5 unless the file says
-/// otherwise. Taken from the upstream 2.2: F5 is also the WorldSmith trainer's camera toggle, and
-/// the 0.9.x builds could only hide that key from the game for 300 ms once the menu read it. A
-/// menu key of one's own removes the conflict instead of papering over it.
-static MENU_KEY: AtomicU16 = AtomicU16::new(0x74);
+/// Windows virtual-key code (`menu_key = Home`, `menu_key = 0x24`). Home unless the file says
+/// otherwise. F5 is the WorldSmith trainer's camera toggle and a live hotkey on every Hustler
+/// host (F5-F10) and on Tequila Native (F5 on-foot toggle, F6 cursor lock, F8 auto-center);
+/// Home is unbound in both hosts, so it avoids the conflict instead of papering over it.
+static MENU_KEY: AtomicU16 = AtomicU16::new(0x24);
 
 pub fn menu_key() -> u16 {
     MENU_KEY.load(Relaxed)
@@ -396,6 +400,14 @@ pub fn selftest_ms() -> u64 {
     SELFTEST_MS.load(Relaxed)
 }
 
+/// 0.1.4-native: `auto` (0), `on` (1), `off` (2) — see [`KEROSENE_COMPAT`].
+pub fn kerosene_compat() -> u8 {
+    KEROSENE_COMPAT.load(Relaxed)
+}
+pub fn kerosene_compat_name() -> &'static str {
+    match kerosene_compat() { 1 => "on", 2 => "off", _ => "auto" }
+}
+
 
 /// 0.10.6: bounded wait for a model or ped to stream in, in milliseconds (0: off).
 pub fn model_wait_ms() -> u64 {
@@ -407,19 +419,20 @@ pub fn model_wait_ms() -> u64 {
 /// Shape owns the fat/muscle/size controls); 4 = the skin module was removed (the tattoos
 /// live in the game's native layers); 5 = the bounded model wait (`model_wait_ms`) is written.
 /// Old files are rewritten once without those keys.
-const INI_VERSION: u32 = 9;
+const INI_VERSION: u32 = 11;
 
 const HEAD: &str = "\
-; The Vicki Mod Native. Read again while the game runs: a saved change takes effect in about a second,
-; no restart. Save from one place at a time — the F5 menu writes this file too, so a change left
+; The Vicki Mod Tequila. Read again while the game runs: a saved change takes effect in about a second,
+; no restart. Save from one place at a time — the menu writes this file too, so a change left
 ; unsaved in an editor is overwritten by the menu.
-; F5 in the game opens the menu, where all of these are set; its changes are written here.
+; Home in the game opens the menu, where all of these are set; its changes are written here.
 ; mod: on, or off (both leads as the game has them).
-; menu_key: F5 (default), or the key that opens and closes this menu: F1-F12, a letter, a digit,
-;   Numpad0-9, Insert, Delete, Home, End, PageUp, PageDown, Tab or a virtual-key code (0x77).
-;   Set from F5's Menu key row. A key of one's own is the clean fix for F5 also being the
-;   WorldSmith trainer's camera toggle; F5 keeps that key hidden from the game for 300 ms.
-; lucia: lucia (herself), or a character's id as the F5 picker lists them (vicki, mandy, baelux, roxy, raul, mia, kat, ...).   lucia_look: that character's outfit, from 0.
+; menu_key: Home (default), or the key that opens and closes this menu: F1-F12, a letter, a digit,
+;   Numpad0-9, Insert, Delete, Home, End, PageUp, PageDown, Tab or a virtual-key code (0x24).
+;   Set from the menu's Menu key row. Home is unbound on Hustler hosts (F5-F10 are theirs) and on
+;   Tequila Native (F5/F6/F8/F10 are its hotkeys), so it does not collide with them. Files from
+;   0.1.3 or earlier that still say F5 are moved to Home once (set menu_key = F5 to keep F5).
+; lucia: lucia (herself), or a character's id as the picker lists them (vicki, mandy, baelux, roxy, raul, mia, kat, ...).   lucia_look: that character's outfit, from 0.
 ; wardrobe (and jason_wardrobe): off (always the look above), auto (default: the game's wardrobe, barber and shops dress her, and story costumes are merged onto Vicki's own face and body), or full (every game outfit goes on as-is, including story costumes that bring back the original Lucia).
 ;   Old files that say on are still read: as auto for Lucia, as full for Jason; the menu now shows all three states.
 ; jason: jason (himself), or a character's id (cal, boobie, drequan, raul, brian, vicki, mattia, ...).   jason_look: that character's outfit, from 0.
@@ -443,6 +456,13 @@ const HEAD: &str = "\
 ; selftest: on (default): a read-only check of the person pass logs a lost Vicki face anchor.
 ;   It never changes the ped, so it cannot fight the game or Kerosene. selftest_ms: 2000
 ;   (default), how often (ms) it runs.
+; kerosene_compat: auto (default), on, off. With Kerosene / ViceHook loaded (auto detects it),
+;   Vicki's person pass yields while Kerosene rebuilds a look (Restore Character, Repair
+;   Automatically, Wear Their Look, wardrobe): it waits out the burst instead of re-applying
+;   Vicki's 28 face/body pieces into Kerosene's half-applied look, and self-heals only after
+;   the ped stays quiet. Hair, hair colour, hair layers and headwear stay with Kerosene / the
+;   game in every mode; this option never changes who owns the head. `on` forces the pacing
+;   even if Kerosene was loaded after this DLL; `off` uses the original timing.
 ";
 
 pub fn file() -> Option<PathBuf> {
@@ -452,7 +472,7 @@ pub fn file() -> Option<PathBuf> {
 fn text_now() -> String {
     let head: String = HEAD.lines().map(|l| format!("{l}\r\n")).collect();
     format!(
-        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nmodel_wait_ms = {}\r\npass_settle_ms = {}\r\npass_retry_ms = {}\r\npass_hand_ms = {}\r\nselftest = {}\r\nselftest_ms = {}\r\nini_version = {}\r\n",
+        "{head}mod = {}\r\nmenu_key = {}\r\nlucia = {}\r\nlucia_look = {}\r\nwardrobe = {}\r\njason = {}\r\njason_look = {}\r\njason_wardrobe = {}\r\nswap_places = {}\r\nlucia_was_swapped = {}\r\njason_was_swapped = {}\r\nlucia_body = {}\r\njason_body = {}\r\nlucia_moves = {}\r\njason_moves = {}\r\nlend_extra = {}\r\nlucia_recent = {}\r\njason_recent = {}\r\nstory_garments = {}\r\nmodel_wait_ms = {}\r\npass_settle_ms = {}\r\npass_retry_ms = {}\r\npass_hand_ms = {}\r\nselftest = {}\r\nselftest_ms = {}\r\nkerosene_compat = {}\r\nini_version = {}\r\n",
         if restore() { "off" } else { "on" },
         menu_key_name(),
         character(0).id,
@@ -478,13 +498,14 @@ fn text_now() -> String {
         pass_hand_ms(),
         if selftest() { "on" } else { "off" },
         selftest_ms(),
+        kerosene_compat_name(),
         INI_VERSION,
     )
 }
 
 pub(crate) fn summary() -> String {
     format!(
-        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, model wait {} ms, settle {} ms, retry {} ms, hand {} ms, selftest {} ({} ms), menu key {}",
+        "settings: mod {}, Lucia as {} look {}, wardrobe {:?}, Jason as {} look {}, wardrobe {:?}, swap places {}, story garments {}, model wait {} ms, settle {} ms, retry {} ms, hand {} ms, selftest {} ({} ms), Kerosene compat {}, menu key {}",
         if restore() { "OFF" } else { "ON" },
         character(0).name,
         look(0),
@@ -500,6 +521,7 @@ pub(crate) fn summary() -> String {
         pass_hand_ms(),
         if selftest() { "ON" } else { "OFF" },
         selftest_ms(),
+        kerosene_compat_name(),
         menu_key_name()
     )
 }
@@ -509,6 +531,14 @@ pub(crate) fn summary() -> String {
 pub fn reload() -> Option<String> {
     let _held = FILE.lock().unwrap_or_else(|e| e.into_inner());
     let path = file()?;
+    // 0.2.0-tequila: the line was renamed from Native; seed the new settings file from the old
+    // `vicki-mod-native.ini` once, so existing Tequila players keep their settings.
+    if !path.exists() {
+        let old = path.with_file_name(crate::OLD_INI_FILE);
+        if old.exists() {
+            let _ = std::fs::copy(&old, &path);
+        }
+    }
     if !path.exists() {
         let _ = std::fs::write(&path, text_now());
     }
@@ -581,6 +611,14 @@ pub fn reload() -> Option<String> {
                     SELFTEST_MS.store(ms.clamp(250, 60_000), Relaxed);
                 }
             }
+            "kerosene_compat" => KEROSENE_COMPAT.store(
+                match v.as_str() {
+                    "on" | "1" | "yes" => 1,
+                    "off" | "0" => 2,
+                    _ => 0,
+                },
+                Relaxed,
+            ),
             "menu_key" => {
                 if let Some(k) = parse_menu_key(&v) {
                     MENU_KEY.store(k, Relaxed);
@@ -653,6 +691,13 @@ pub fn reload() -> Option<String> {
         .find(|(k, _)| k.trim().eq_ignore_ascii_case("ini_version"))
         .and_then(|(_, v)| v.trim().parse().ok())
         .unwrap_or(1);
+    // 0.1.4-native (ini 11): Home replaced F5 as the default menu key, because F5 is a live
+    // host hotkey on Hustler (F5-F10) and Tequila Native (on-foot toggle). Files written before
+    // that still carry the old default F5; move them to Home once, so existing players get the
+    // conflict-free key without editing the file. They can still choose F5 in the menu later.
+    if version < 11 && MENU_KEY.load(Relaxed) == 0x74 {
+        MENU_KEY.store(0x24, Relaxed);
+    }
     if version < INI_VERSION {
         save();
     }

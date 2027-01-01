@@ -1,4 +1,4 @@
-//! The mod's menu: the menu key (F5 unless the file says otherwise; the "Menu key" row changes
+//! The mod's menu: the menu key (Home unless the file says otherwise; the "Menu key" row changes
 //! it) or RB + D-pad Right on an Xbox pad opens and closes it. It is a small
 //! window of its own laid over the game window (topmost, never focused, mouse passes through),
 //! drawn with plain Windows drawing, so it is the same on every runtime and never touches the
@@ -284,8 +284,8 @@ fn item_help(item: Item) -> String {
         Item::MenuKey => {
             if capturing() {
                 "Press the new key for this menu (Escape: keep the old one)".into()
-            } else if settings::menu_key() == 0x74 {
-                "F5 now; Enter to change it (a key of one's own avoids the WorldSmith F5 conflict)".into()
+            } else if settings::menu_key() == 0x24 {
+                "Home now; Enter to change it (Home avoids the host F5-F10 hotkeys)".into()
             } else {
                 "The key that opens this menu; Enter to change it".into()
             }
@@ -749,9 +749,11 @@ unsafe extern "system" fn mouse_seen(code: i32, wparam: WPARAM, lparam: LPARAM) 
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
 
-/// Hustler hosts (LarpSandwich Native / Anachronic) read their hotkeys (F5/F6/F7/F8/F9/F10, the aim brackets) from the game
-/// window's messages. While the menu is open, and for the menu key itself, a key message is
-/// emptied before the window procedure sees it, so the menu has the keys to itself.
+/// Hustler hosts (LarpSandwich Native / Anachronic) and Tequila Native read their hotkeys (F5/F6/F7/F8/F9/F10 in Hustler; Tequila
+/// Native's F5 on-foot toggle, F6 cursor lock, F8 camera auto-center, F10 settings) from the game window's messages rather than only
+/// through `GetAsyncKeyState`. The menu key itself is Home by default, which neither host binds; this shield stays as a second line:
+/// while the menu is open, and for the menu key itself, a key message is emptied before the window procedure sees it, so the menu
+/// has the keys to itself even if a player rebinds the menu key to F5 or another host hotkey.
 unsafe extern "system" fn host_key_seen(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 && wparam as u32 == PM_REMOVE {
         let msg = lparam as *mut MSG;
@@ -824,7 +826,7 @@ pub fn run() {
         ..unsafe { std::mem::zeroed() }
     };
     unsafe { RegisterClassW(&wc) };
-    let title = wide("Vicki Mod Native\0");
+    let title = wide("Vicki Mod Tequila\0");
     let hwnd = unsafe {
         CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -868,8 +870,13 @@ pub fn run() {
     let mut shown = false;
     let mut frame = 0u64;
     let mut wheel_hook: *mut core::ffi::c_void = std::ptr::null_mut();
-    // Hustler hosts: the game window thread's key messages, kept from the host's hotkeys.
-    let mut host_hook_tried = false;
+    // Hosts that read hotkeys from game-window messages: the game window thread's key messages, kept from the host's hotkeys.
+    // Tequila Native loads mods on its main (window) thread like Hustler, so `host_thread()` is that thread for both.
+    let host_shield = crate::is_hustler() || crate::is_tequila();
+    let host_name = if crate::is_tequila() { "Tequila Native (tequila.exe)" } else { "LarpSandwich Native / Anachronic" };
+    let mut host_hook: *mut core::ffi::c_void = std::ptr::null_mut();
+    let mut host_hook_next = 0u64;
+    let mut host_hook_said = false;
     // The height the window's round corners were last cut for.
     let mut cut_for = 0;
     // 0.10.30: the game window is looked up at most once a second, or when its handle dies.
@@ -877,17 +884,17 @@ pub fn run() {
     let mut game_checked = 0u64;
     loop {
         frame += 1;
-        if !host_hook_tried && crate::is_hustler() {
-            host_hook_tried = true;
-            let host_hook = unsafe { SetWindowsHookExW(WH_GETMESSAGE, Some(host_key_seen), crate::own_module(), crate::host_thread()) };
-            crate::log_part(
-                crate::Part::Mod,
-                if host_hook.is_null() {
-                    "host LarpSandwich Native / Anachronic: its window hotkeys could not be kept out (menu keys are still hidden from its input)"
-                } else {
-                    "host LarpSandwich Native / Anachronic: its window hotkeys are kept out while the menu is open or its menu key is pressed"
-                },
-            );
+        if host_shield && host_hook.is_null() && frame >= host_hook_next {
+            // Retried every ~2 s (120 frames) if the hook could not be placed yet.
+            host_hook_next = frame + 120;
+            host_hook = unsafe { SetWindowsHookExW(WH_GETMESSAGE, Some(host_key_seen), crate::own_module(), crate::host_thread()) };
+            if !host_hook.is_null() {
+                host_hook_said = true;
+                crate::log_part(crate::Part::Mod, &format!("host {host_name}: its window hotkeys are kept out while the menu is open or its menu key is pressed"));
+            } else if !host_hook_said {
+                host_hook_said = true;
+                crate::log_part(crate::Part::Mod, &format!("host {host_name}: its window hotkeys could not be kept out (menu keys are still hidden from its input)"));
+            }
         }
         let mut msg: MSG = unsafe { std::mem::zeroed() };
         while unsafe { PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {

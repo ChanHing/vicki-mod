@@ -279,6 +279,16 @@ pub struct Lead {
     choices_deadline: Mutex<Option<std::time::Instant>>,
     /// The live MetaPed list the last "live pieces changed" log compared against.
     last_live: Mutex<Option<Vec<Live>>>,
+    /// 0.1.4-native: the live body-shape piece (category `1e047664`) of the followed ped: the
+    /// game's fitness / physique appearance. Captured from live, never forced from the person
+    /// snapshot; when an outfit re-application resets it to a stock default while a fit
+    /// (non-default) shape is held, the held piece is put back (`equip`). A new non-default
+    /// piece from the game (a workout rebuild) replaces it.
+    shape: Mutex<Option<KeptPiece>>,
+    /// When the held shape was last put back (rate limit for that equip).
+    shape_retry: Mutex<Option<std::time::Instant>>,
+    /// When the held shape was last mentioned in the log (rate limit for the message).
+    shape_said: Mutex<Option<std::time::Instant>>,
     /// When the live MetaPed list last changed: a composed look is applied piece by piece, and
     /// the person pass waits for a quiet moment before it puts Vicki's pieces back.
     last_change: Mutex<Option<std::time::Instant>>,
@@ -315,6 +325,16 @@ pub struct Lead {
     /// ped that lost Vicki's face only once per 5 s per ped, so a look the game keeps re-applying
     /// is never fought pass against pass.
     self_heal: Mutex<Option<(u64, std::time::Instant)>>,
+    /// 0.1.4-native: the last MetaPed change that was not this mod's own equip/remove.
+    /// Used as the settle clock when Kerosene is present, so our own 28-piece batch does not
+    /// hold back the next pass while an outside writer is still rebuilding the ped.
+    last_external_change: Mutex<Option<std::time::Instant>>,
+    /// Until when MetaPed changes are treated as this mod's own (right after a successful
+    /// equip/remove), so a Kerosene rebuild is not mistaken for our own write in the same tick.
+    own_write_until: Mutex<Option<std::time::Instant>>,
+    /// Until when the person pass yields after a large external whole-look rebuild (Kerosene's
+    /// Restore Character / Repair Automatically / Wear Their Look).
+    kero_yield_until: Mutex<Option<std::time::Instant>>,
     /// 0.10.6: the redirect rule generation. Bumped whenever the target changes, a session
     /// starts or the redirect is revoked; a pending wait carries the generation it was made
     /// under, so it can never dress a rule that was revoked since ("revocable redirect").
@@ -357,6 +377,9 @@ impl Lead {
             person_choices: Mutex::new(Vec::new()),
             choices_deadline: Mutex::new(None),
             last_live: Mutex::new(None),
+            shape: Mutex::new(None),
+            shape_retry: Mutex::new(None),
+            shape_said: Mutex::new(None),
             last_change: Mutex::new(None),
             last_selftest: Mutex::new(None),
             handed: Mutex::new(Vec::new()),
@@ -364,6 +387,9 @@ impl Lead {
             unlandable: Mutex::new(Vec::new()),
             last_adds: Mutex::new(Vec::new()),
             self_heal: Mutex::new(None),
+            last_external_change: Mutex::new(None),
+            own_write_until: Mutex::new(None),
+            kero_yield_until: Mutex::new(None),
             last_ped: Mutex::new(None),
             hook_ped: Mutex::new(None),
             build_pending: Mutex::new(None),
@@ -1963,6 +1989,17 @@ unsafe extern "C" fn create_entered(_regs: *mut Regs) {
         if let Ok(mut u) = lead.unlandable.lock() {
             u.clear();
         }
+        // A new session rebuilds the ped and its body from the save's physique: take the live
+        // shape again instead of restoring one from the session before.
+        if let Ok(mut s) = lead.shape.lock() {
+            s.take();
+        }
+        if let Ok(mut s) = lead.shape_retry.lock() {
+            s.take();
+        }
+        if let Ok(mut s) = lead.shape_said.lock() {
+            s.take();
+        }
         // Asked for at once, and again when the lead's ped is built (`files_this_session`):
         // the game puts the save's outfit together from what is loaded by then.
         if lead.wearing() {
@@ -2019,6 +2056,12 @@ static SELFTEST_RUNS: AtomicU64 = AtomicU64::new(0);
 /// 0.1.2-native: when the person pass last ran, so time the game spent loading (the every-frame
 /// hook is not called then) is left out of the pass's timeouts.
 static LAST_PERSON_TICK: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// 0.1.4-native: log the Kerosene coexistence mode once per process, and rate-limit the
+/// "yielding" lines so a long rebuild does not fill the log.
+static KERO_SAID: AtomicBool = AtomicBool::new(false);
+static KERO_DEFER_SAID: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// 0.1.4-native: log once if Modmee Character Editor is loaded (it also edits the leads' look).
+static MODMEE_SAID: AtomicBool = AtomicBool::new(false);
 
 fn person_next(lead: &Lead, next: Option<std::time::Instant>, stage: Option<u8>) {
     if let Ok(mut slot) = lead.reconcile.lock() {
@@ -2031,6 +2074,133 @@ fn person_next(lead: &Lead, next: Option<std::time::Instant>, stage: Option<u8>)
             }
             _ => *slot = None,
         }
+    }
+}
+
+/// 0.1.4-native: keeps the game's fitness appearance alive on the ped Vicki is worn on.
+///
+/// Working out changes two things the person table does not own: the body-shape piece
+/// (`1e047664`, Modmee's `shape_slot`: "fitness is part of the live appearance") and, when the
+/// game rebuilds the body, the body layers (`bodyuppers` / `bodylowers`) to the fit variant.
+/// The person pass used to force Vicki's snapshot body pieces back, and an outfit re-application
+/// put the look's stock default shape over a fit one, so a workout changed nothing on screen.
+///
+/// - a live body-layer piece that is not a stock Lucia/Jason body piece is adopted into the
+///   snapshot (the snapshot's old Vicki piece is then not put back over it);
+/// - the live shape piece is remembered. A new non-default shape from the game is adopted (a
+///   workout rebuild); a fall back to a stock default shape while a fit shape is held is put
+///   back with `DirectEquipItem`.
+fn keep_fitness(lead: &Lead, now: std::time::Instant, ped: u64, live: &[crate::metaped::Comp], pairs: &[Live]) {
+    let _ = pairs;
+    let mut events: Vec<String> = Vec::new();
+    if let Ok(mut slot) = lead.person.lock() {
+        if let Some(kept) = slot.as_mut() {
+            for cat in logic::BODY_CATS {
+                let found: Vec<&crate::metaped::Comp> = live.iter().filter(|c| c.cat == cat).collect();
+                if found.len() != 1 {
+                    continue;
+                }
+                let c = found[0];
+                if !logic::body_adoptable(c.item) {
+                    continue;
+                }
+                let Some(k) = kept.iter_mut().find(|k| k.cat == cat) else { continue };
+                if k.item == c.item {
+                    if let Some(key) = c.key {
+                        k.key = key;
+                    }
+                    continue;
+                }
+                let Some(key) = c.key.or_else(|| crate::metaped::build_key(ped, c.item, 0)) else { continue };
+                let was = k.item;
+                k.item = c.item;
+                k.key = key;
+                events.push(format!(
+                    "{} wears: person pass: body layer {cat:08x}:{:08x} from the game kept as Vicki's fitness body (was {was:08x})",
+                    lead.name, c.item
+                ));
+            }
+        }
+    }
+    let shape_now = live.iter().find(|c| c.cat == logic::SHAPE_CAT).copied();
+    let mut put_back: Option<KeptPiece> = None;
+    if let Ok(mut held) = lead.shape.lock() {
+        match (shape_now, held.as_mut()) {
+            (Some(c), None) => {
+                if let Some(key) = c.key.or_else(|| crate::metaped::build_key(ped, c.item, 0)) {
+                    *held = Some(KeptPiece { cat: c.cat, item: c.item, key });
+                    events.push(format!(
+                        "{} wears: person pass: body shape 1e047664:{:08x} of ped {ped:#x} taken as the live fitness shape",
+                        lead.name, c.item
+                    ));
+                }
+            }
+            (Some(c), Some(k)) => {
+                if c.item == k.item {
+                    if let Some(key) = c.key {
+                        k.key = key;
+                    }
+                } else if logic::shape_reset(c.item, k.item) {
+                    // An outfit re-application put the look's stock shape over a fit one.
+                    put_back = Some(*k);
+                } else {
+                    // A new shape from the game (a workout rebuild): the fitness appearance.
+                    let key = c.key.or_else(|| crate::metaped::build_key(ped, c.item, 0)).unwrap_or(k.key);
+                    let was = k.item;
+                    *k = KeptPiece { cat: c.cat, item: c.item, key };
+                    events.push(format!(
+                        "{} wears: person pass: the game changed the body shape (fitness) to 1e047664:{:08x} (was {was:08x}): kept",
+                        lead.name, c.item
+                    ));
+                }
+            }
+            (None, Some(k)) if !logic::is_default_shape(k.item) => {
+                put_back = Some(*k);
+            }
+            _ => {}
+        }
+    }
+    if let Some(k) = put_back {
+        let retry = match lead.shape_retry.lock() {
+            Ok(mut at) => match *at {
+                Some(t) if now.saturating_duration_since(t) < std::time::Duration::from_millis(250) => false,
+                _ => {
+                    *at = Some(now);
+                    true
+                }
+            },
+            Err(_) => false,
+        };
+        if retry {
+            if !crate::metaped::resident(&k.key) {
+                crate::metaped::request(&k.key);
+            }
+            if crate::metaped::equip(ped, &k.key) {
+                if let Ok(mut u) = lead.own_write_until.lock() {
+                    *u = Some(now + std::time::Duration::from_millis(400));
+                }
+                let due = match lead.shape_said.lock() {
+                    Ok(mut at) => match *at {
+                        Some(t) if now.saturating_duration_since(t) < std::time::Duration::from_secs(2) => false,
+                        _ => {
+                            *at = Some(now);
+                            true
+                        }
+                    },
+                    Err(_) => false,
+                };
+                if due {
+                    let got = shape_now.map(|c| format!("{:08x}", c.item)).unwrap_or_else(|| "none".to_string());
+                    person_pass_say(format_args!(
+                        "{} wears: person pass: the outfit reset the body shape to 1e047664:{got}; the fitness shape 1e047664:{:08x} put back on ped {ped:#x}",
+                        lead.name, k.item
+                    ));
+                }
+            }
+        }
+    }
+    for text in events {
+        person_pass_say(format_args!("{text}"));
     }
 }
 
@@ -2092,6 +2262,26 @@ fn person_selftest(
 
 fn person_tick() {
     let now = std::time::Instant::now();
+    // 0.1.4-native: when Kerosene is in the process, share the ped's MetaPed queue instead of
+    // racing it. Kerosene owns the head and bones; we own Vicki's 28 face/body pieces. Both
+    // call the game's `DirectEquipItem`, whose pieces land asynchronously, so a pass fired in
+    // the middle of a Kerosene rebuild can leave the face/body swapped under the current
+    // head/bone pose (the driving hair misalignment in `jianyi.txt`).
+    let kero = crate::kerosene_coexist();
+    if kero && !KERO_SAID.swap(true, Relaxed) {
+        say(format_args!(
+            "Kerosene coexistence active (kerosene_compat = {}): person pass yields to Kerosene's look rebuilds; head and bones stay with Kerosene",
+            settings::kerosene_compat_name()
+        ));
+    }
+    // Modmee is a general VISE character editor: it also writes the lead's face/body and its
+    // own default menu key is F5 (Tequila's on-foot toggle). We do not try to yield to it —
+    // two Vicki providers would fight; just say once that one provider should be used.
+    if crate::modmee_present() && !MODMEE_SAID.swap(true, Relaxed) {
+        say(format_args!(
+            "Modmee Character Editor detected (modmee.asi): it also edits the lead's face/body; use one Vicki provider (this mod's Vicki look stays active while it is on)"
+        ));
+    }
     // 0.1.2-native: a loading screen or a long freeze does not count against a queued pass:
     // the every-frame hook is not called then. The pass used to time out the moment the game
     // came back: in a new game the player ped is rebuilt, the queued pass was read as due after
@@ -2141,6 +2331,15 @@ fn person_tick() {
             }
             if let Ok(mut h) = lead.handed.lock() {
                 h.clear();
+            }
+            if let Ok(mut s) = lead.shape.lock() {
+                s.take();
+            }
+            if let Ok(mut s) = lead.shape_retry.lock() {
+                s.take();
+            }
+            if let Ok(mut s) = lead.shape_said.lock() {
+                s.take();
             }
             continue;
         }
@@ -2224,6 +2423,11 @@ fn person_tick() {
                     }
                 }
             }
+        }
+        // 0.1.4-native: keep the game's fitness body shape / body variant on the ped (see
+        // `keep_fitness`): the person table does not own them.
+        if let Some((ped, live, pairs)) = &live_now {
+            keep_fitness(lead, now, *ped, live, pairs);
         }
         // The player's own choices (0.10.10): a single piece the game applied (look of kind 1:
         // barber, Kerosene's hairstyles/cosmetics, a wardrobe piece) is kept into Vicki's
@@ -2334,6 +2538,36 @@ fn person_tick() {
                     if let Ok(mut at) = lead.last_change.lock() {
                         *at = Some(now);
                     }
+                    // 0.1.4-native: separate our own async equips from the other mod's writes.
+                    // A whole-look rebuild (Kerosene's Restore Character / Repair Automatically /
+                    // Wear Their Look) touches many categories at once; yield instead of pushing
+                    // Vicki's 28 pieces into a look that is still being assembled.
+                    let external = lead.own_write_until.lock().ok().and_then(|u| *u).map_or(true, |u| now >= u);
+                    if external {
+                        if let Ok(mut at) = lead.last_external_change.lock() {
+                            *at = Some(now);
+                        }
+                        if kero {
+                            let mut cats: Vec<u32> = Vec::new();
+                            for &(c, _) in changed.0.iter().chain(changed.1.iter()) {
+                                if !cats.contains(&c) {
+                                    cats.push(c);
+                                }
+                            }
+                            if cats.len() >= 8 {
+                                if let Ok(mut until) = lead.kero_yield_until.lock() {
+                                    *until = Some(now + std::time::Duration::from_secs(3));
+                                }
+                                person_next(lead, None, None);
+                                person_pass_say(format_args!(
+                                    "{} wears: person pass: Kerosene whole-look rebuild on ped {:#x} ({} categories): yielding for 3 s",
+                                    lead.name,
+                                    live_now.as_ref().map_or(0, |l| l.0),
+                                    cats.len()
+                                ));
+                            }
+                        }
+                    }
                     let tick = LIVE_CHANGE_SAY.fetch_add(1, Relaxed);
                     if tick < 4000 && tick % 10 == 0 {
                         person_pass_say(format_args!(
@@ -2364,10 +2598,15 @@ fn person_tick() {
             if let Some((ped, _live, pairs)) = &live_now {
                 let ped = *ped;
                 if !logic::is_vicki_face(pairs) {
-                    let quiet = lead.last_change.lock().ok().and_then(|at| *at).map_or(true, |at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(settings::pass_settle_ms()));
+                    // 0.1.4-native: with Kerosene present, wait longer for its restore/failsafe
+                    // to finish before re-applying Vicki's face, and space out self-heals.
+                    let settle = std::time::Duration::from_millis(if kero { settings::pass_settle_ms().max(1500) } else { settings::pass_settle_ms() });
+                    let last_at = if kero { &lead.last_external_change } else { &lead.last_change };
+                    let quiet = last_at.lock().ok().and_then(|at| *at).map_or(true, |at| now.saturating_duration_since(at) >= settle);
+                    let cooldown = std::time::Duration::from_secs(if kero { 8 } else { 5 });
                     let due = match lead.self_heal.lock() {
                         Ok(h) => match h.as_ref() {
-                            Some((p, when)) => *p != ped || now.saturating_duration_since(*when) >= std::time::Duration::from_secs(5),
+                            Some((p, when)) => *p != ped || now.saturating_duration_since(*when) >= cooldown,
                             None => true,
                         },
                         Err(_) => false,
@@ -2410,6 +2649,31 @@ fn person_tick() {
             }
         };
         let Some((ped, id, filed, kind, started, stage, tries, asked)) = due else { continue };
+        // 0.1.4-native: never interleave our equip batch with Kerosene's writes. Its
+        // `DirectEquipItem` calls land over the next few hundred ms; wait until the ped is
+        // quiet (or the 3 s rebuild-yield window has passed) before touching it.
+        if kero {
+            let yielded = lead.kero_yield_until.lock().ok().and_then(|u| *u).map_or(false, |u| now < u);
+            let churn = lead.last_external_change.lock().ok().and_then(|u| *u)
+                .map_or(false, |u| now.saturating_duration_since(u) < std::time::Duration::from_millis(350));
+            if yielded || churn {
+                person_next(lead, Some(now + std::time::Duration::from_millis(settings::pass_retry_ms().max(300))), None);
+                let say_it = match KERO_DEFER_SAID.lock() {
+                    Ok(mut at) => match *at {
+                        Some(t) if now.saturating_duration_since(t) < std::time::Duration::from_secs(10) => false,
+                        _ => { *at = Some(now); true }
+                    },
+                    Err(_) => false,
+                };
+                if say_it {
+                    person_pass_say(format_args!(
+                        "{} wears: person pass: Kerosene is rebuilding the ped: deferred (yield {}, churn {})",
+                        lead.name, yielded, churn
+                    ));
+                }
+                continue;
+            }
+        }
         // 0.10.29: a queued pass with ped 0 (the build hook: "the player" was not a known ped
         // yet) resolves only through `player_ped()`. The old `local_player()` fallback handed
         // Jason's ped to the pass when the player switched characters before it ran, and the
@@ -2429,7 +2693,9 @@ fn person_tick() {
             Some((live_ped, live, _)) if *live_ped == p => Some(live.clone()),
             _ => crate::metaped::live(p),
         });
-        let quiet = lead.last_change.lock().ok().and_then(|at| *at).map_or(true, |at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(settings::pass_settle_ms()));
+        let settle_ms = if kero { settings::pass_settle_ms().max(1200) } else { settings::pass_settle_ms() };
+        let quiet_at = if kero { &lead.last_external_change } else { &lead.last_change };
+        let quiet = quiet_at.lock().ok().and_then(|at| *at).map_or(true, |at| now.saturating_duration_since(at) >= std::time::Duration::from_millis(settle_ms));
         if !quiet && now.saturating_duration_since(started) < std::time::Duration::from_secs(1) {
             // 0.10.28: a face the game just swapped is not waited on. A chapter transition
             // dresses the ped in another character's whole look (the log's 16:08 event: 29
@@ -2498,8 +2764,11 @@ fn person_tick() {
             continue;
         }
         // A whole-look rebuild (Kerosene 0.13.x) takes seconds and refuses single-piece
-        // equips while it runs: the pass keeps trying for a while.
-        if now.saturating_duration_since(started) > std::time::Duration::from_secs(25) || tries > 90 {
+        // equips while it runs: the pass keeps trying for a while. With Kerosene coexistence
+        // the budget is wider because deferred ticks do not count as progress.
+        let budget_s = if kero { 45 } else { 25 };
+        let budget_tries = if kero { 150 } else { 90 };
+        if now.saturating_duration_since(started) > std::time::Duration::from_secs(budget_s) || tries > budget_tries {
             person_pass_say(format_args!(
                 "{} wears: person pass: ped {ped:#x} outfit id {id:#010x}: given up after {:.1} s ({} tries): {} still to remove, {} still to add",
                 lead.name,
@@ -2610,6 +2879,9 @@ fn person_tick() {
                 }
             }
             if put_on {
+                if let Ok(mut u) = lead.own_write_until.lock() {
+                    *u = Some(now + std::time::Duration::from_millis(400));
+                }
                 if let Ok(mut h) = lead.handed.lock() {
                     h.push((p.cat, p.item, now));
                 }
@@ -2635,7 +2907,11 @@ fn person_tick() {
         // Only then: wrong pieces of a Vicki category whose expected piece is already on beside
         // them (`diff.remove` never holds the expected piece). Head categories are never here.
         for &(cat, item) in &diff.remove {
-            if !crate::metaped::remove_item(ped, item) && stage == 0 {
+            if crate::metaped::remove_item(ped, item) {
+                if let Ok(mut u) = lead.own_write_until.lock() {
+                    *u = Some(now + std::time::Duration::from_millis(400));
+                }
+            } else if stage == 0 {
                 person_pass_say(format_args!("{} wears: person pass: ped {ped:#x}: could not take {cat:08x}:{item:08x} off", lead.name));
             }
         }

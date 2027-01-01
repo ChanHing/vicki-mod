@@ -17,7 +17,8 @@ ZIG=${CARGO_ZIGBUILD_ZIG:-zig}
 rustup target add x86_64-pc-windows-gnu >/dev/null 2>&1 || true
 (cd "$SRC" && PATH="$(dirname "$ZIG"):$PATH" cargo zigbuild --release --target x86_64-pc-windows-gnu)
 DLL="$SRC/target/x86_64-pc-windows-gnu/release/vicki_mod.dll"
-# Native build line: only LarpSandwich Native (Hustler) loads `bin\mods\*.dll` directly.
-mkdir -p dist/for-LarpSandwichNative
-cp "$DLL" dist/for-LarpSandwichNative/vicki-mod-native.dll
-echo "built: dist/for-LarpSandwichNative/vicki-mod-native.dll"
+# Tequila build line: Tequila's Native PC renderer loads `mods\*.dll`, LarpSandwich Native /
+# Anachronic load `bin\mods\*.dll`.
+mkdir -p dist/for-Tequila
+cp "$DLL" dist/for-Tequila/vicki-mod-tequila.dll
+echo "built: dist/for-Tequila/vicki-mod-tequila.dll"
